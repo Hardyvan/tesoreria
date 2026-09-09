@@ -5,7 +5,8 @@
 
 switch ($accion) {
     case 'listarActividades':
-        $stmt = $pdo->query("SELECT * FROM DSI_salon_actividades ORDER BY fecha_creacion DESC");
+        $stmt = $pdo->prepare("SELECT * FROM DSI_salon_actividades WHERE grupo_id = ? ORDER BY fecha_creacion DESC");
+        $stmt->execute([$grupoId]);
         $res = $stmt->fetchAll();
         foreach ($res as &$r) {
             $r['id'] = (int)$r['id'];
@@ -18,8 +19,9 @@ switch ($accion) {
 
     case 'crearActividad':
         if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') { echo json_encode(['ok' => false]); exit; }
-        $stmt = $pdo->prepare("INSERT INTO DSI_salon_actividades (titulo, costo, fecha_creacion, fecha_limite, multa_por_dia, requiere_asistencia, multa_inasistencia) VALUES (?, ?, NOW(), ?, ?, ?, ?)");
+        $stmt = $pdo->prepare("INSERT INTO DSI_salon_actividades (grupo_id, titulo, costo, fecha_creacion, fecha_limite, multa_por_dia, requiere_asistencia, multa_inasistencia) VALUES (?, ?, ?, NOW(), ?, ?, ?, ?)");
         if ($stmt->execute([
+            $grupoId,
             $data['titulo'], 
             (float)$data['costo'], 
             $data['fechaLimite'] ?? null, 
@@ -28,8 +30,8 @@ switch ($accion) {
             (float)($data['multaInasistencia'] ?? 0)
         ])) {
             $lastId = (int)$pdo->lastInsertId();
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Crear Actividad', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Actividad: {$data['titulo']}, Costo: {$data['costo']}"]);
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Crear Actividad', ?, '{$dispositivoGlobal}', NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Actividad: {$data['titulo']}, Costo: {$data['costo']}"]);
             
             // Sincronizar de forma completa con Google Sheets en segundo plano
             triggerFullSheetsSync($pdo);
@@ -92,7 +94,8 @@ switch ($accion) {
         break;
 
     case 'obtenerActividadesSimplificadas':
-        $stmt = $pdo->query("SELECT id, titulo FROM DSI_salon_actividades ORDER BY fecha_creacion DESC");
+        $stmt = $pdo->prepare("SELECT id, titulo FROM DSI_salon_actividades WHERE grupo_id = ? ORDER BY fecha_creacion DESC");
+        $stmt->execute([$grupoId]);
         echo json_encode(['ok' => true, 'datos' => $stmt->fetchAll()]);
         break;
 
@@ -125,10 +128,10 @@ switch ($accion) {
                 $estado = $asist['estado']; // 'asistio', 'falto', 'permiso'
                 $montoMulta = ($estado === 'falto') ? $multaBase : 0;
 
-                $stmt = $pdo->prepare("INSERT INTO DSI_salon_asistencias (actividad_id, usuario_id, estado, monto_multa) 
-                    VALUES (?, ?, ?, ?) 
+                $stmt = $pdo->prepare("INSERT INTO DSI_salon_asistencias (grupo_id, actividad_id, usuario_id, estado, monto_multa) 
+                    VALUES (?, ?, ?, ?, ?) 
                     ON DUPLICATE KEY UPDATE estado = VALUES(estado), monto_multa = VALUES(monto_multa)");
-                $stmt->execute([$actividadId, $uid, $estado, $montoMulta]);
+                $stmt->execute([$grupoId, $actividadId, $uid, $estado, $montoMulta]);
             }
             $pdo->commit();
             $stmtTitle = $pdo->prepare("SELECT titulo FROM DSI_salon_actividades WHERE id = ?");

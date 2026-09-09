@@ -11,11 +11,11 @@ switch ($accion) {
         }
         $descripcion = $data['descripcion'];
         $monto = $data['monto'];
-        $stmt = $pdo->prepare("INSERT INTO DSI_salon_ingresos_extra (descripcion, monto, fecha_ingreso, admin_id) VALUES (?, ?, NOW(), ?)");
-        if ($stmt->execute([$descripcion, $monto, $adminId])) {
+        $stmt = $pdo->prepare("INSERT INTO DSI_salon_ingresos_extra (grupo_id, descripcion, monto, fecha_ingreso, admin_id) VALUES (?, ?, ?, NOW(), ?)");
+        if ($stmt->execute([$grupoId, $descripcion, $monto, $adminId])) {
             $ingresoId = $pdo->lastInsertId();
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Registrar Ingreso Extra', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Ingreso Extra S/ " . $monto . ": " . $descripcion]);
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Ingreso Extra', ?, '{$dispositivoGlobal}', NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Ingreso Extra S/ " . $monto . ": " . $descripcion]);
             
             // Obtener nombre del administrador
             $stmtAdmin = $pdo->prepare("SELECT nombre FROM DSI_salon_usuarios WHERE id = ?");
@@ -49,15 +49,15 @@ switch ($accion) {
             exit;
         }
         $gasto = $data['gasto'];
-        $stmt = $pdo->prepare("INSERT INTO DSI_salon_gastos (descripcion, monto, fecha_gasto, comprobante_url, actividad_id, admin_id, usuario_id) VALUES (?, ?, NOW(), ?, ?, ?, ?)");
+        $stmt = $pdo->prepare("INSERT INTO DSI_salon_gastos (grupo_id, descripcion, monto, fecha_gasto, comprobante_url, actividad_id, admin_id, usuario_id) VALUES (?, ?, ?, NOW(), ?, ?, ?, ?)");
         $actId = $gasto['actividadId'] ?? null;
         $compUrl = $gasto['comprobanteUrl'] ?? null;
         $descripcion = $gasto['descripcion'];
         $monto = $gasto['monto'];
-        if ($stmt->execute([$descripcion, $monto, $compUrl, $actId, $adminId, $adminId])) {
+        if ($stmt->execute([$grupoId, $descripcion, $monto, $compUrl, $actId, $adminId, $adminId])) {
             $gastoId = $pdo->lastInsertId();
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Registrar Gasto', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Gasto S/ " . $monto . ": " . $descripcion]);
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Gasto', ?, '{$dispositivoGlobal}', NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Gasto S/ " . $monto . ": " . $descripcion]);
             
             // Obtener nombre de la actividad
             $actividadTitulo = null;

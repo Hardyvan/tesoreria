@@ -34,10 +34,10 @@ switch ($accion) {
         }
 
         $stmtIns = $pdo->prepare("
-            INSERT INTO DSI_salon_pagos (usuario_id, actividad_id, monto, monto_multa, metodo_pago, comprobante_url, admin_id, confirmado)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+            INSERT INTO DSI_salon_pagos (grupo_id, usuario_id, actividad_id, monto, monto_multa, metodo_pago, comprobante_url, admin_id, confirmado)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
         ");
-        $exito = $stmtIns->execute([$usuarioId, $actividadId, $monto, $montoMultaCalculada, $metodoPago, $comprobante, $adminId]);
+        $exito = $stmtIns->execute([$grupoId, $usuarioId, $actividadId, $monto, $montoMultaCalculada, $metodoPago, $comprobante, $adminId]);
         $pagoIdInsertado = $pdo->lastInsertId();
 
         if ($exito) {
@@ -54,8 +54,8 @@ switch ($accion) {
             $actividadTitulo = $info ? $info['actividad_titulo'] : "Actividad ID: $actividadId";
             $adminNombre = $info ? $info['admin_nombre'] : "Admin ID: $adminId";
 
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Registrar Pago', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Cobro de S/ $monto a $alumnoNombre ($actividadTitulo)"]);
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Pago', ?, '{$dispositivoGlobal}', NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Cobro de S/ $monto a $alumnoNombre ($actividadTitulo)"]);
             
             // Enviar datos de sincronización al webhook (enviamos ambos formatos de llaves para compatibilidad 100%)
             sincronizarConGoogleSheets('PAGO_NUEVO', [

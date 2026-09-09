@@ -12,6 +12,7 @@ import 'myPagesBack/a_logica_inicio_sesion.dart';
 import 'myPagesBack/b_logica_estado_financiero.dart';
 import 'myPagesBack/e_logica_actividades.dart';
 import 'myPagesBack/f_logica_perfil.dart'; // Controlador Usuarios
+import 'myPagesBack/controlador_grupo.dart'; // Controlador Grupos Multi-Tenant
 import 'myPagesBack/h_servicio_conectividad.dart';
 
 // Importamos Rutas
@@ -61,6 +62,7 @@ Future<void> main() async {
         
         // Lógica de Negocio (Back)
         ChangeNotifierProvider(create: (_) => ControladorAuth()),
+        ChangeNotifierProvider(create: (_) => ControladorGrupo()), // Multi-Tenancy Grupos
         ChangeNotifierProvider(create: (_) => ControladorFinanzas()),
         ChangeNotifierProvider(create: (_) => ControladorActividades()),
         ChangeNotifierProvider(create: (_) => ControladorUsuarios()),

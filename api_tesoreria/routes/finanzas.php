@@ -7,13 +7,25 @@ switch ($accion) {
     case 'obtenerResumenGeneral':
         // Abierto a todos los usuarios por política de transparencia (para ver saldo en tiempo real)
         
-        // Ingresos y Gastos Globales (Solo confirmados)
-        $pagos = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE confirmado = 1")->fetchColumn();
-        $extras = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_ingresos_extra")->fetchColumn();
-        $gastos = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_gastos")->fetchColumn();
-        $fondoBase = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_fondo_base")->fetchColumn();
+        // Ingresos y Gastos Globales filtrados por grupo_id (Solo confirmados)
+        $stmtP = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE confirmado = 1 AND grupo_id = ?");
+        $stmtP->execute([$grupoId]);
+        $pagos = (float)$stmtP->fetchColumn();
+
+        $stmtE = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_ingresos_extra WHERE grupo_id = ?");
+        $stmtE->execute([$grupoId]);
+        $extras = (float)$stmtE->fetchColumn();
+
+        $stmtG = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_gastos WHERE grupo_id = ?");
+        $stmtG->execute([$grupoId]);
+        $gastos = (float)$stmtG->fetchColumn();
+
+        $stmtF = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_fondo_base WHERE grupo_id = ?");
+        $stmtF->execute([$grupoId]);
+        $fondoBase = (float)$stmtF->fetchColumn();
         
-        $stmtFL = $pdo->query("SELECT motivo FROM DSI_salon_fondo_base ORDER BY id DESC LIMIT 1");
+        $stmtFL = $pdo->prepare("SELECT motivo FROM DSI_salon_fondo_base WHERE grupo_id = ? ORDER BY id DESC LIMIT 1");
+        $stmtFL->execute([$grupoId]);
         $motivoFondo = $stmtFL->fetch()['motivo'] ?? '';
         
         echo json_encode([
@@ -38,22 +50,25 @@ switch ($accion) {
                 'I' AS tipo, p.id AS id_movimiento, CONCAT('Pago: ', u.nombre) AS descripcion, p.monto AS monto, p.fecha_pago AS fecha, p.actividad_id AS actividad_id
             FROM DSI_salon_pagos p
             JOIN DSI_salon_usuarios u ON p.usuario_id = u.id
-            WHERE p.confirmado = 1
+            WHERE p.confirmado = 1 AND p.grupo_id = :grupo_id
 
             UNION ALL
 
             SELECT 'E' AS tipo, g.id AS id_movimiento, g.descripcion AS descripcion, g.monto AS monto, g.fecha_gasto AS fecha, g.actividad_id AS actividad_id
             FROM DSI_salon_gastos g
+            WHERE g.grupo_id = :grupo_id
 
             UNION ALL
 
             SELECT 'X' AS tipo, i.id AS id_movimiento, i.descripcion AS descripcion, i.monto AS monto, i.fecha_ingreso AS fecha, NULL AS actividad_id
             FROM DSI_salon_ingresos_extra i
+            WHERE i.grupo_id = :grupo_id
 
             ORDER BY fecha DESC
             LIMIT :limit OFFSET :offset
         ";
         $stmt = $pdo->prepare($sql);
+        $stmt->bindValue(':grupo_id', $grupoId, PDO::PARAM_INT);
         $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
         $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
         $stmt->execute();

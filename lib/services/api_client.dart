@@ -14,10 +14,18 @@ class ApiClient {
   
   final String _secretKey = 'Insoft2026_SecureKey';
 
+  /// ID de la Tesorería / Grupo activo actualmente en la sesión
+  static int grupoActivoId = 1;
+
   Future<Map<String, dynamic>> post(String accion, [Map<String, dynamic>? payload]) async {
     try {
       final Map<String, dynamic> body = payload ?? {};
       body['accion'] = accion;
+
+      // Inyectar ID del grupo activo de forma global (Multi-Tenancy)
+      if (!body.containsKey('grupoId')) {
+        body['grupoId'] = grupoActivoId;
+      }
 
       // Inyectar UID de Firebase automáticamente si hay sesión activa
       final currentUser = FirebaseAuth.instance.currentUser;

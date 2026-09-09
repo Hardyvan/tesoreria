@@ -11,6 +11,8 @@ import '../myPages/b_estado_financiero.dart';
 import '../myPages/f_perfil.dart';
 import '../myMenu/d_historial_pagos.dart';
 import '../myPages/e_actividades.dart';
+import '../myPagesBack/controlador_grupo.dart';
+import '../myPages/selector_tesorerias.dart';
 
 class MenuPrincipal extends StatefulWidget {
   const MenuPrincipal({super.key});
@@ -68,6 +70,10 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
              final actividadesCtrl = Provider.of<ControladorActividades>(context, listen: false);
              actividadesCtrl.listarActividades();
           }
+
+          // 4. Precargar Tesorerías (Multi-Tenancy Universal)
+          final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+          grupoCtrl.cargarMisGrupos(auth.usuarioActual!.id);
         }
       }
     });
@@ -124,24 +130,55 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final grupoCtrl = Provider.of<ControladorGrupo>(context);
+    final nombreGrupo = grupoCtrl.grupoActual?.nombre ?? 'Tesorería InSOFT';
+    final codigoInvitacion = grupoCtrl.grupoActual?.codigoInvitacion ?? 'DSI-2026';
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        title: Text(
-          botonesVavegacion[_indiceActual].label,
-          style: const TextStyle(
-            fontFamily: 'Poppins',
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-            fontSize: 20,
-            letterSpacing: 1.0,
+        title: InkWell(
+          onTap: () => SelectorTesoreriasSheet.mostrar(context),
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white24),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    nombreGrupo,
+                    style: const TextStyle(
+                      fontFamily: 'Poppins',
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                      fontSize: 15,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.arrow_drop_down_rounded, color: Colors.white, size: 22),
+              ],
+            ),
           ),
         ),
         centerTitle: true,
         backgroundColor: Theme.of(context).primaryColor,
         elevation: 2,
         iconTheme: const IconThemeData(color: Colors.white),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.swap_horiz_rounded),
+            tooltip: 'Mis Tesorerías',
+            onPressed: () => SelectorTesoreriasSheet.mostrar(context),
+          ),
+        ],
       ),
       drawer: ClipRRect(
         borderRadius: const BorderRadius.only(
@@ -167,28 +204,57 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    const Text(
-                      'DSI Tesorería',
-                      style: TextStyle(
+                    Text(
+                      nombreGrupo,
+                      style: const TextStyle(
                         fontFamily: 'Poppins',
                         color: Colors.white, 
-                        fontSize: 24, 
+                        fontSize: 19, 
                         fontWeight: FontWeight.w900,
-                        letterSpacing: 1.2,
+                        letterSpacing: 0.5,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        'Código: $codigoInvitacion',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
                       auth.usuarioActual?.nombre ?? '',
                       style: TextStyle(
                         fontFamily: 'Inter',
                         color: Colors.white.withValues(alpha: 0.85), 
-                        fontSize: 15,
+                        fontSize: 14,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                   ],
                 ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.switch_account_rounded),
+                title: const Text('Mis Tesorerías', style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('Cambiar o crear tesorería', style: TextStyle(color: Theme.of(context).colorScheme.secondary, fontSize: 11)),
+                iconColor: isDark ? Colors.white : Theme.of(context).primaryColor,
+                textColor: isDark ? Colors.white : Theme.of(context).primaryColor,
+                onTap: () {
+                  Navigator.pop(context);
+                  SelectorTesoreriasSheet.mostrar(context);
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.dashboard_outlined),

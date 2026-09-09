@@ -314,9 +314,22 @@ if ($targetId === 1) {
 $dispositivoGlobal = $data['dispositivo'] ?? 'App Móvil';
 $dispositivoGlobal = substr(strip_tags($dispositivoGlobal), 0, 50); // Sanitización básica
 
+// 8.1 Identificación de Grupo / Tesorería (Multi-Tenancy)
+$grupoId = (int)($data['grupoId'] ?? ($data['grupo_id'] ?? 1));
+if ($grupoId <= 0) $grupoId = 1;
+
 // 9. Enrutamiento Modular
 try {
     switch ($accion) {
+        // Gestión de Grupos / Tesorerías (Multi-Tenant)
+        case 'crearGrupo':
+        case 'unirseGrupo':
+        case 'misGrupos':
+        case 'obtenerDetalleGrupo':
+        case 'actualizarGrupo':
+            require_once __DIR__ . '/routes/grupos.php';
+            break;
+
         // Finanzas y Reportes
         case 'obtenerResumenGeneral':
         case 'obtenerHistorialKardex':
