@@ -8,9 +8,11 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../services/api_client.dart';
 import '../myPagesBack/a_logica_inicio_sesion.dart';
+import '../myPagesBack/controlador_grupo.dart';
 import 'c_menu_principal.dart';
 import '../myPages/a_inicio_sesion.dart';
 import '../myPages/j_terminos_condiciones.dart';
+import '../myPages/pantalla_bienvenida_salon.dart';
 import '../myPagesBack/k_gerente_notificaciones.dart';
 import '../myPagesTema/g_fondo_animado.dart';
 
@@ -208,10 +210,18 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida> with SingleTick
 
       if (!mounted) return;
 
-      // Si hay sesión activa, verificar si aceptó los términos
+      // Si hay sesión activa, verificar si aceptó los términos y precargar sus salones
       final usuario = auth.usuarioActual;
       if (usuario != null) {
         _terminosAceptados = usuario.terminosAceptados;
+        if (usuario.celular.isNotEmpty && _terminosAceptados) {
+          final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+          await grupoCtrl.cargarMisGrupos(usuario.id).timeout(
+            const Duration(seconds: 10),
+            onTimeout: () => false,
+          );
+          if (!mounted) return;
+        }
       }
       
       // Procesar ingreso considerando la versión y términos
@@ -234,6 +244,7 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida> with SingleTick
   
   void _navegarSegunEstado() {
     final auth = Provider.of<ControladorAuth>(context, listen: false);
+    final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
     final usuario = auth.usuarioActual;
     
     Widget destino;
@@ -244,6 +255,8 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida> with SingleTick
       destino = const PantallaCompletarPerfil();
     } else if (!_terminosAceptados) {
       destino = const PantallaTerminos();
+    } else if (!grupoCtrl.tieneGrupos) {
+      destino = const PantallaBienvenidaSalon();
     } else {
       destino = const MenuPrincipal();
     }
@@ -329,7 +342,7 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida> with SingleTick
                                           end: Alignment.bottomRight,
                                         ).createShader(bounds),
                                         child: const Text(
-                                          'TESORERÍA DSI',
+                                          'TESORERÍA',
                                           style: TextStyle(
                                             fontFamily: 'Poppins',
                                             fontSize: 28,

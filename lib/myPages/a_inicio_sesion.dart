@@ -9,6 +9,7 @@ import '../myPagesTema/g_fondo_animado.dart';
 
 // TUS IMPORTS DE INSOFT
 import '../myPagesBack/a_logica_inicio_sesion.dart';
+import '../myPagesBack/controlador_grupo.dart';
 import '../myMenu/b_rutas_app.dart';
 
 class InicioSesion extends StatefulWidget {
@@ -28,11 +29,20 @@ class _InicioSesionState extends State<InicioSesion> {
     super.dispose();
   }
 
-  void _redireccionarSegunTerminos(NavigatorState navigator, bool terminosAceptados) {
-    if (terminosAceptados) {
+  Future<void> _redireccionarSegunTerminos(NavigatorState navigator, bool terminosAceptados) async {
+    if (!terminosAceptados) {
+      unawaited(navigator.pushReplacementNamed(RutasApp.terminosCondiciones));
+      return;
+    }
+    final auth = Provider.of<ControladorAuth>(context, listen: false);
+    final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+    if (auth.usuarioActual != null) {
+      await grupoCtrl.cargarMisGrupos(auth.usuarioActual!.id, forzar: true);
+    }
+    if (grupoCtrl.tieneGrupos) {
       unawaited(navigator.pushReplacementNamed(RutasApp.menuPrincipal));
     } else {
-      unawaited(navigator.pushReplacementNamed(RutasApp.terminosCondiciones));
+      unawaited(navigator.pushReplacementNamed(RutasApp.bienvenidaSalon));
     }
   }
 
@@ -47,7 +57,7 @@ class _InicioSesionState extends State<InicioSesion> {
     if (!mounted) return;
 
     if (errorMsg == null) {
-      _redireccionarSegunTerminos(navigator, auth.usuarioActual!.terminosAceptados);
+      await _redireccionarSegunTerminos(navigator, auth.usuarioActual!.terminosAceptados);
     } else if (errorMsg == 'UsuarioNuevo' || errorMsg == 'UsuarioIncompleto') {
       unawaited(navigator.pushReplacementNamed('/completar_perfil'));
     } else {
@@ -150,7 +160,7 @@ class _InicioSesionState extends State<InicioSesion> {
                         Navigator.pop(innerContext);
 
                         // Navegamos a la siguiente pantalla usando la referencia capturada
-                        _redireccionarSegunTerminos(navigatorPantalla, auth.usuarioActual!.terminosAceptados);
+                        await _redireccionarSegunTerminos(navigatorPantalla, auth.usuarioActual!.terminosAceptados);
                       } else {
                         // Mostramos el snackbar usando la referencia capturada
                         scaffoldMsg.showSnackBar(
@@ -960,7 +970,13 @@ class _PantallaCompletarPerfilState extends State<PantallaCompletarPerfil> {
       if (user != null && !user.terminosAceptados) {
         unawaited(Navigator.pushReplacementNamed(context, RutasApp.terminosCondiciones));
       } else {
-        unawaited(Navigator.pushReplacementNamed(context, RutasApp.menuPrincipal));
+        final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+        if (user != null) {
+          await grupoCtrl.cargarMisGrupos(user.id, forzar: true);
+        }
+        if (!mounted) return;
+        final rutaDestino = grupoCtrl.tieneGrupos ? RutasApp.menuPrincipal : RutasApp.bienvenidaSalon;
+        unawaited(Navigator.pushReplacementNamed(context, rutaDestino));
       }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(

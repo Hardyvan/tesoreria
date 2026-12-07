@@ -75,14 +75,14 @@ class RepositorioUsuarios {
   // 2. CREAR USUARIO FULL PERFIL (Legacy / Auxiliar)
   //-------------------------------------------------------------------------
   Future<String?> insertarUsuarioEnBD({
+    required String uid,
     required String nombre, required String email, required String celular,
     required String direccion, required int edad, required String sexo
   }) async {
-    // Reutilizamos guardarPerfilCompletado en el back o creamos wrapper
     try {
       final api = api_ext.ApiClient();
       final res = await api.post('guardarPerfilCompletado', {
-        'uid': 'legacy_${DateTime.now().millisecondsSinceEpoch}',
+        'uid': uid,
         'nombre': nombre,
         'email': email,
         'celular': celular,
@@ -90,7 +90,7 @@ class RepositorioUsuarios {
         'edad': edad,
         'sexo': sexo
       });
-      return res['ok'] == true ? null : 'Error en API';
+      return res['ok'] == true ? null : (res['msj']?.toString() ?? 'Error en API');
     } catch (e) {
       return 'Error de conexión: $e';
     }

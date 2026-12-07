@@ -1,0 +1,50 @@
+# ==============================================================================
+# BLINDAJE DE SEGURIDAD APACHE - INSOFT TESORERÍA API
+# ==============================================================================
+
+# 1. Desactivar listado de directorios y definir página de entrada/403
+Options -Indexes
+DirectoryIndex index.php
+ErrorDocument 403 /pollito/upload/api_tesoreria/error_403.html
+
+# 2. Preservar cabeceras Authorization y X-Firebase-Token en PHP-FPM / FastCGI
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP:Authorization} ^(.*)
+    RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
+    RewriteCond %{HTTP:X-Firebase-Token} ^(.*)
+    RewriteRule .* - [e=HTTP_X_FIREBASE_TOKEN:%1]
+
+    # Bloquear acceso directo por URL a carpetas internas middleware/ y routes/
+    RewriteRule ^(middleware|routes)/ - [F,L]
+</IfModule>
+
+# 3. Bloquear por completo archivos ocultos (.env, .git, .htaccess) y secretos (.json, .js, .sql, .log)
+<FilesMatch "(^\.|\.(env|json|js|sql|log|bak|ini|sh|py)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 4. Bloquear acceso directo a archivos PHP internos (solo index.php es punto de entrada)
+<FilesMatch "^(db|test_db)\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 5. Cabeceras de Seguridad HTTP
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "no-referrer"
+    Header always set X-XSS-Protection "1; mode=block"
+</IfModule>

@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../myPagesBack/a_logica_inicio_sesion.dart';
 import '../myPagesBack/controlador_grupo.dart';
 import '../myPagesBack/modelo_grupo.dart';
 import '../myPagesBack/b_logica_estado_financiero.dart';
 import '../myPagesBack/e_logica_actividades.dart';
+import '../myPagesBack/f_logica_perfil.dart';
 import '../myPagesTema/a_tema.dart';
 import '../myPagesTema/b_ui_kit.dart';
 import 'modal_crear_unirse_grupo.dart';
@@ -57,11 +60,14 @@ class SelectorTesoreriasSheet extends StatelessWidget {
   }
 
   void _compartirInvitacion(BuildContext context, GrupoTesoreria grupo) {
-    final mensaje = '¡Hola! Te invito a unirte a nuestra tesorería "${grupo.nombre}".\n\n'
-        'Descarga la app InSOFT Tesorería y únete con nuestro código de invitación:\n'
+    final extra = (grupo.institucion != null && grupo.institucion!.isNotEmpty)
+        ? ' (${grupo.institucion})'
+        : '';
+    final mensaje = '¡Hola! Te invito a unirte a la tesorería del salón "${grupo.nombre}"$extra.\n\n'
+        'Descarga la app InSOFT Tesorería e ingresa nuestro código de invitación:\n'
         '👉 *${grupo.codigoInvitacion}*\n\n'
-        'Desde la app podrás ver los balances en tiempo real, tus cuotas y pagos.';
-    
+        'Desde la app podrás ver el balance del salón en tiempo real, tus cuotas y comprobantes de pago.';
+
     Share.share(mensaje, subject: 'Invitación a ${grupo.nombre}');
   }
 
@@ -69,16 +75,18 @@ class SelectorTesoreriasSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final auth = Provider.of<ControladorAuth>(context, listen: false);
     final grupoCtrl = Provider.of<ControladorGrupo>(context);
     final finanzasCtrl = Provider.of<ControladorFinanzas>(context, listen: false);
     final actividadesCtrl = Provider.of<ControladorActividades>(context, listen: false);
+    final usuariosCtrl = Provider.of<ControladorUsuarios>(context, listen: false);
 
     final misGrupos = grupoCtrl.misGrupos;
     final grupoActivo = grupoCtrl.grupoActual;
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.75,
+        maxHeight: MediaQuery.of(context).size.height * 0.78,
       ),
       decoration: BoxDecoration(
         color: isDark ? ColoresApp.superficieOscura : ColoresApp.superficieClara,
@@ -96,7 +104,6 @@ class SelectorTesoreriasSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 12),
-            // Tirador
             Container(
               width: 44,
               height: 5,
@@ -107,31 +114,32 @@ class SelectorTesoreriasSheet extends StatelessWidget {
             ),
             const SizedBox(height: 16),
 
-            // Encabezado
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Mis Tesorerías',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 19,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Mis Salones y Tesorerías',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 19,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Selecciona una para ver sus finanzas o crea una nueva',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: isDark ? Colors.white60 : Colors.black54,
-                          fontSize: 11,
+                        const SizedBox(height: 2),
+                        Text(
+                          'Cambia de salón con 1 toque; cada uno es 100% independiente',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: isDark ? Colors.white60 : Colors.black54,
+                            fontSize: 11,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded),
@@ -144,12 +152,11 @@ class SelectorTesoreriasSheet extends StatelessWidget {
             const SizedBox(height: 10),
             const Divider(),
 
-            // Lista de Tesorerías
             Flexible(
               child: misGrupos.isEmpty
                   ? const Padding(
                       padding: EdgeInsets.all(32),
-                      child: Text('No perteneces a ninguna tesorería todavía.'),
+                      child: Text('No perteneces a ningún salón todavía.'),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -165,14 +172,19 @@ class SelectorTesoreriasSheet extends StatelessWidget {
                           child: InkWell(
                             onTap: () async {
                               await HapticFeedback.lightImpact();
-                              await grupoCtrl.cambiarGrupoActivo(g);
-                              finanzasCtrl.invalidarCache();
-                              await actividadesCtrl.listarActividades();
+                              final uid = auth.usuarioActual?.id ?? 0;
+                              if (!esActivo) {
+                                await grupoCtrl.cambiarGrupoActivo(g, usuarioId: uid);
+                                usuariosCtrl.limpiarEstado();
+                                actividadesCtrl.limpiarEstado();
+                                unawaited(finanzasCtrl.recargarParaGrupo(uid));
+                                unawaited(actividadesCtrl.listarActividades());
+                              }
                               if (context.mounted) {
                                 Navigator.pop(context);
                                 ManejadorErrores.mostrarMensajeExito(
                                   context,
-                                  'Cambiado a: ${g.nombre}',
+                                  'Salón activo: ${g.nombre}',
                                 );
                               }
                             },
@@ -191,7 +203,6 @@ class SelectorTesoreriasSheet extends StatelessWidget {
                               ),
                               child: Row(
                                 children: [
-                                  // Icono del tipo
                                   Container(
                                     padding: const EdgeInsets.all(10),
                                     decoration: BoxDecoration(
@@ -202,7 +213,6 @@ class SelectorTesoreriasSheet extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 14),
 
-                                  // Datos del grupo
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,8 +229,21 @@ class SelectorTesoreriasSheet extends StatelessWidget {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
-                                        const SizedBox(height: 3),
-                                        Row(
+                                        if (g.institucion != null && g.institucion!.isNotEmpty)
+                                          Text(
+                                            g.institucion!,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: isDark ? Colors.white54 : Colors.black54,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
                                           children: [
                                             Text(
                                               'Código: ${g.codigoInvitacion}',
@@ -230,7 +253,6 @@ class SelectorTesoreriasSheet extends StatelessWidget {
                                                 color: isDark ? Colors.white70 : Colors.black54,
                                               ),
                                             ),
-                                            const SizedBox(width: 8),
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                                               decoration: BoxDecoration(
@@ -248,20 +270,35 @@ class SelectorTesoreriasSheet extends StatelessWidget {
                                                 ),
                                               ),
                                             ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: g.cupoLleno
+                                                    ? Colors.red.withValues(alpha: 0.15)
+                                                    : Colors.teal.withValues(alpha: 0.15),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                '${g.totalMiembros}/${g.limiteMiembros}',
+                                                style: TextStyle(
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: g.cupoLleno ? Colors.red.shade700 : Colors.teal.shade700,
+                                                ),
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ],
                                     ),
                                   ),
 
-                                  // Botón compartir invitación
                                   IconButton(
                                     icon: const Icon(Icons.share_rounded, size: 20, color: Colors.green),
                                     tooltip: 'Compartir código por WhatsApp',
                                     onPressed: () => _compartirInvitacion(context, g),
                                   ),
 
-                                  // Checkmark si es activo
                                   if (esActivo)
                                     Icon(Icons.check_circle_rounded, color: colorTipo, size: 22),
                                 ],
@@ -275,7 +312,6 @@ class SelectorTesoreriasSheet extends StatelessWidget {
 
             const Divider(),
 
-            // Botones de Acción Rápida (Crear / Unirse)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
               child: Row(
@@ -304,7 +340,7 @@ class SelectorTesoreriasSheet extends StatelessWidget {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Crear Nueva', style: TextStyle(fontWeight: FontWeight.bold)),
+                      label: const Text('Crear Salón', style: TextStyle(fontWeight: FontWeight.bold)),
                       onPressed: () {
                         Navigator.pop(context);
                         ModalCrearUnirseGrupo.mostrar(context, tabInicial: 0);

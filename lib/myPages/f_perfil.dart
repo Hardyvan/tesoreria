@@ -6,6 +6,8 @@ import 'package:image_picker/image_picker.dart'; // Picker
 import 'package:dsi/myPagesTema/a_tema.dart';
 import '../myPagesTema/b_ui_kit.dart';
 import '../myPagesBack/a_logica_inicio_sesion.dart';
+import '../myPagesBack/controlador_grupo.dart';
+import '../myPagesBack/e_logica_actividades.dart';
 import 'dart:async';
 import '../myPagesTema/c_formatos.dart';
 import '../myPagesBack/f_logica_perfil.dart';
@@ -18,6 +20,7 @@ class PerfilUsuario extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = Provider.of<ControladorAuth>(context);
+    final grupoCtrl = Provider.of<ControladorGrupo>(context);
     final user = auth.usuarioActual;
     return SingleChildScrollView(
         padding: const EdgeInsets.all(DimensionesApp.paddingEstandar),
@@ -108,8 +111,11 @@ class PerfilUsuario extends StatelessWidget {
               style: Theme.of(context).textTheme.headlineMedium,
             ),
             Text(
-              user?.rol ?? '',
+              grupoCtrl.grupoActual != null
+                  ? '${grupoCtrl.rolActualEnGrupo} • ${grupoCtrl.grupoActual!.nombre}'
+                  : (user?.rol ?? ''),
               style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
             ),
 
             const SizedBox(height: 10),
@@ -260,6 +266,10 @@ class PerfilUsuario extends StatelessWidget {
                     leading: const Icon(Icons.logout),
                     title: const Text('Cerrar Sesión'),
                     onTap: () {
+                      Provider.of<ControladorGrupo>(context, listen: false).limpiarEstado();
+                      Provider.of<ControladorFinanzas>(context, listen: false).limpiarEstadoCompleto();
+                      Provider.of<ControladorActividades>(context, listen: false).limpiarEstado();
+                      Provider.of<ControladorUsuarios>(context, listen: false).limpiarEstado();
                       auth.cerrarSesion();
                       Navigator.pushNamedAndRemoveUntil(
                         context,
@@ -268,7 +278,7 @@ class PerfilUsuario extends StatelessWidget {
                       );
                     },
                   ),
-                  if (auth.esAdmin) ...[
+                  if (grupoCtrl.esAdminActual) ...[
                     const Divider(),
                     ListTile(
                       leading: const Icon(Icons.admin_panel_settings),
@@ -530,99 +540,164 @@ class _GestionUsuariosState extends State<GestionUsuarios> {
     final ctrlNombre = TextEditingController();
     final ctrlEmail = TextEditingController();
     final ctrlCelular = TextEditingController();
+    final ctrlNombreAlumno = TextEditingController();
     final formKey = GlobalKey<FormState>();
+    String tipoIntegrante = 'Alumno';
+
+    final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+    final grupoActual = grupoCtrl.grupoActual;
+    final cupoInfo = grupoActual != null
+        ? 'Cupo del salón: ${grupoActual.totalMiembros} / ${grupoActual.limiteMiembros} integrantes'
+        : '';
 
     showDialog(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('Crear Alumno Manual'),
-        content: Form(
-          key: formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CampoTextoPersonalizado(
-                  controller: ctrlNombre,
-                  label: 'Nombre Completo *',
-                  hint: 'Ej. Juan Pérez',
-                  prefixIcon: Icons.person,
-                  textCapitalization: TextCapitalization.words,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'El nombre es obligatorio';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-                CampoTextoPersonalizado(
-                  controller: ctrlEmail,
-                  label: 'Correo Electrónico (Google)',
-                  hint: 'Ej. compañero@gmail.com',
-                  prefixIcon: Icons.email,
-                  keyboardType: TextInputType.emailAddress,
-                  validator: (value) {
-                    if (value != null && value.trim().isNotEmpty) {
-                      final emailRegExp = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-                      if (!emailRegExp.hasMatch(value.trim())) {
-                        return 'Formato de correo inválido';
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctxDialog, setStateDialog) => AlertDialog(
+          title: const Text('Agregar Integrante al Salón'),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (cupoInfo.isNotEmpty) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: (grupoActual?.cupoLleno == true)
+                            ? Colors.red.withValues(alpha: 0.12)
+                            : Colors.teal.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        cupoInfo,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: (grupoActual?.cupoLleno == true) ? Colors.red.shade700 : Colors.teal.shade800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  const Text('Tipo de integrante:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    children: ['Alumno', 'Padre/Madre', 'Apoderado'].map((t) {
+                      return ChoiceChip(
+                        label: Text(t, style: const TextStyle(fontSize: 12)),
+                        selected: tipoIntegrante == t,
+                        onSelected: (_) => setStateDialog(() => tipoIntegrante = t),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  CampoTextoPersonalizado(
+                    controller: ctrlNombre,
+                    label: tipoIntegrante == 'Alumno' ? 'Nombre del Alumno *' : 'Nombre del Padre/Apoderado *',
+                    hint: tipoIntegrante == 'Alumno' ? 'Ej. Juan Pérez' : 'Ej. María López',
+                    prefixIcon: Icons.person,
+                    textCapitalization: TextCapitalization.words,
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'El nombre es obligatorio';
                       }
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-                CampoTextoPersonalizado(
-                  controller: ctrlCelular,
-                  label: 'Número de Celular',
-                  hint: 'Ej. 987654321',
-                  prefixIcon: Icons.phone,
-                  keyboardType: TextInputType.phone,
-                ),
-              ],
+                      return null;
+                    },
+                  ),
+                  if (tipoIntegrante != 'Alumno') ...[
+                    const SizedBox(height: 12),
+                    CampoTextoPersonalizado(
+                      controller: ctrlNombreAlumno,
+                      label: 'Nombre del Alumno que representa',
+                      hint: 'Ej. Mateo Pérez López',
+                      prefixIcon: Icons.child_care_rounded,
+                      textCapitalization: TextCapitalization.words,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  CampoTextoPersonalizado(
+                    controller: ctrlEmail,
+                    label: 'Correo Electrónico (Opcional)',
+                    hint: 'Ej. padre@gmail.com',
+                    prefixIcon: Icons.email,
+                    keyboardType: TextInputType.emailAddress,
+                    validator: (value) {
+                      if (value != null && value.trim().isNotEmpty) {
+                        final emailRegExp = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+                        if (!emailRegExp.hasMatch(value.trim())) {
+                          return 'Formato de correo inválido';
+                        }
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  CampoTextoPersonalizado(
+                    controller: ctrlCelular,
+                    label: 'Número de Celular',
+                    hint: 'Ej. 987654321',
+                    prefixIcon: Icons.phone,
+                    keyboardType: TextInputType.phone,
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              if (formKey.currentState?.validate() != true) return;
-              
-              final nombre = ctrlNombre.text.trim();
-              final email = ctrlEmail.text.trim();
-              final celular = ctrlCelular.text.trim();
-              
-              Navigator.pop(dialogCtx);
-              
-              final finanzas = Provider.of<ControladorFinanzas>(context, listen: false);
-              final exito = await finanzas.registrarAlumnoOffline(
-                nombre: nombre,
-                email: email.isNotEmpty ? email : null,
-                celular: celular.isNotEmpty ? celular : null,
-              );
-              
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(exito ? 'Alumno registrado correctamente' : 'Error al crear alumno (Verifica conexión/duplicados)'),
-                    backgroundColor: exito ? Colors.green : Colors.red,
-                  )
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (formKey.currentState?.validate() != true) return;
+
+                final nombre = ctrlNombre.text.trim();
+                final email = ctrlEmail.text.trim();
+                final celular = ctrlCelular.text.trim();
+                final nombreAlu = ctrlNombreAlumno.text.trim();
+
+                Navigator.pop(dialogCtx);
+
+                final finanzas = Provider.of<ControladorFinanzas>(context, listen: false);
+                final usuariosCtrl = Provider.of<ControladorUsuarios>(context, listen: false);
+                final auth = Provider.of<ControladorAuth>(context, listen: false);
+
+                final exito = await finanzas.registrarAlumnoOffline(
+                  nombre: nombre,
+                  email: email.isNotEmpty ? email : null,
+                  celular: celular.isNotEmpty ? celular : null,
+                  tipoIntegrante: tipoIntegrante,
+                  nombreAlumno: nombreAlu.isNotEmpty ? nombreAlu : null,
                 );
-                if (exito) {
-                   // Refrescar lista visual
-                   unawaited(Provider.of<ControladorUsuarios>(context, listen: false).listarUsuarios());
+
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(exito
+                          ? 'Integrante registrado correctamente en el salón'
+                          : (finanzas.ultimoError ?? 'Error al registrar integrante')),
+                      backgroundColor: exito ? Colors.green : Colors.red,
+                    ),
+                  );
+                  if (exito) {
+                    unawaited(usuariosCtrl.listarUsuarios());
+                    if (auth.usuarioActual != null) {
+                      unawaited(grupoCtrl.cargarMisGrupos(auth.usuarioActual!.id, forzar: true));
+                    }
+                  }
                 }
-              }
-            },
-            child: const Text('Crear Alumno'),
-          ),
-        ],
-      )
+              },
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -692,6 +767,18 @@ class _TarjetaUsuario extends StatelessWidget {
                       color: theme.hintColor,
                     ),
                   ),
+                  if (usuario.tipoIntegrante.isNotEmpty || usuario.nombreAlumno.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      usuario.nombreAlumno.isNotEmpty
+                          ? '${usuario.tipoIntegrante} • Alumno: ${usuario.nombreAlumno}'
+                          : usuario.tipoIntegrante,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: Colors.teal.shade700,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                   if (usuario.celular.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Row(

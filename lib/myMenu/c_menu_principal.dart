@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,12 +8,15 @@ import 'package:url_launcher/url_launcher.dart';
 import '../myPagesBack/a_logica_inicio_sesion.dart';
 import '../myPagesBack/b_logica_estado_financiero.dart';
 import '../myPagesBack/e_logica_actividades.dart';
+import '../myPagesBack/f_logica_perfil.dart';
+import '../myPagesBack/controlador_grupo.dart';
 import '../myPages/b_estado_financiero.dart';
 import '../myPages/f_perfil.dart';
 import '../myMenu/d_historial_pagos.dart';
+import '../myMenu/b_rutas_app.dart';
 import '../myPages/e_actividades.dart';
-import '../myPagesBack/controlador_grupo.dart';
 import '../myPages/selector_tesorerias.dart';
+import '../myPages/modal_pagar_qr.dart';
 
 class MenuPrincipal extends StatefulWidget {
   const MenuPrincipal({super.key});
@@ -23,10 +27,24 @@ class MenuPrincipal extends StatefulWidget {
 
 class _MenuPrincipalState extends State<MenuPrincipal> {
   int _indiceActual = 0;
+  bool _cargandoInicial = true;
 
-  Future<void> _abrirWhatsApp() async {
-    const String numero = '51990292918'; // Coordinación DSI
-    const mensaje = 'Hola, tengo una consulta sobre mi estado de pagos.';
+  Future<void> _abrirWhatsApp(ControladorGrupo grupoCtrl) async {
+    final grupo = grupoCtrl.grupoActual;
+    final rawNumero = (grupo?.whatsappContacto ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+
+    if (rawNumero.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('El tesorero de este salón aún no configuró un número de WhatsApp.')),
+        );
+      }
+      return;
+    }
+
+    final numero = rawNumero.length == 9 ? '51$rawNumero' : rawNumero;
+    final nombreSalon = grupo?.nombre ?? 'mi salón';
+    final mensaje = 'Hola, tengo una consulta sobre mi estado de pagos en "$nombreSalon".';
     final uri = Uri.parse('https://wa.me/$numero?text=${Uri.encodeComponent(mensaje)}');
 
     try {
@@ -42,97 +60,125 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
     }
   }
 
+  void _cerrarSesionCompleta(BuildContext context) {
+    final auth = Provider.of<ControladorAuth>(context, listen: false);
+    Provider.of<ControladorGrupo>(context, listen: false).limpiarEstado();
+    Provider.of<ControladorFinanzas>(context, listen: false).limpiarEstadoCompleto();
+    Provider.of<ControladorActividades>(context, listen: false).limpiarEstado();
+    Provider.of<ControladorUsuarios>(context, listen: false).limpiarEstado();
+    auth.cerrarSesion();
+    Navigator.pushNamedAndRemoveUntil(context, RutasApp.inicioSesion, (route) => false);
+  }
+
   @override
   void initState() {
     super.initState();
-    // Red de Seguridad: Verificar si faltan datos obligatorios
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final auth = Provider.of<ControladorAuth>(context, listen: false);
-      if (auth.usuarioActual != null) {
-        if (auth.usuarioActual!.celular.isEmpty) {
-          // Si logró entrar sin teléfono, lo sacamos de aquí
-          Navigator.pushReplacementNamed(context, '/completar_perfil');
-        } else {
-          // --- OPTIMIZACIÓN: PRECARGA EN SEGUNDO PLANO ---
-          // Precargamos los datos que se mostrarán en el menú lateral para evitar lag
-          final finanzas = Provider.of<ControladorFinanzas>(context, listen: false);
-          
-          // 1. Precargar historial de pagos (para todos) — forzamos refresco al iniciar
-          finanzas.obtenerDetallePagosPorActividad(auth.usuarioActual!.id, forceRefresh: true);
-          finanzas.cargarFinanzasUsuario(auth.usuarioActual!.id);
-          
-          // 2. Precargar Reporte Financiero (Kardex global, para todos por política de transparencia)
-          finanzas.obtenerResumenFinanciero();
-          finanzas.obtenerMovimientosKardex(reset: true);
-          
-          // 3. Si es Admin, precargar datos de actividades
-          if (auth.usuarioActual!.rol == 'Admin' || auth.usuarioActual!.rol == 'SuperAdmin') {
-             final actividadesCtrl = Provider.of<ControladorActividades>(context, listen: false);
-             actividadesCtrl.listarActividades();
-          }
-
-          // 4. Precargar Tesorerías (Multi-Tenancy Universal)
-          final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
-          grupoCtrl.cargarMisGrupos(auth.usuarioActual!.id);
-        }
-      }
+      unawaited(_inicializarSalonYDatos());
     });
+  }
+
+  /// Secuencia ordenada sin condiciones de carrera:
+  /// 1. Validar usuario + perfil completo
+  /// 2. Cargar salones (misGrupos) y fijar ApiClient.grupoActivoId
+  /// 3. Si tiene 0 salones -> redirigir a Onboarding (PantallaBienvenidaSalon)
+  /// 4. Precargar datos estrictamente del salón activo
+  Future<void> _inicializarSalonYDatos() async {
+    final auth = Provider.of<ControladorAuth>(context, listen: false);
+    final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+    final finanzas = Provider.of<ControladorFinanzas>(context, listen: false);
+    final actividadesCtrl = Provider.of<ControladorActividades>(context, listen: false);
+
+    final user = auth.usuarioActual;
+    if (user == null) {
+      if (mounted) {
+        unawaited(Navigator.pushNamedAndRemoveUntil(context, RutasApp.inicioSesion, (_) => false));
+      }
+      return;
+    }
+
+    if (user.celular.isEmpty) {
+      if (mounted) {
+        unawaited(Navigator.pushReplacementNamed(context, '/completar_perfil'));
+      }
+      return;
+    }
+
+    // 1. Asegurar que los salones del usuario estén cargados ANTES de pedir finanzas
+    await grupoCtrl.cargarMisGrupos(user.id);
+    if (!mounted) return;
+
+    if (!grupoCtrl.tieneGrupos) {
+      unawaited(Navigator.pushReplacementNamed(context, RutasApp.bienvenidaSalon));
+      return;
+    }
+
+    setState(() => _cargandoInicial = false);
+
+    // 2. Precargar datos aislados del salón activo
+    unawaited(finanzas.recargarParaGrupo(user.id));
+    if (grupoCtrl.esAdminActual) {
+      unawaited(actividadesCtrl.listarActividades());
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // DEFINICIÓN DINÁMICA DE VISTAS (IGUAL PARA TODOS)
-    List<Widget> vistas = [];
-    List<NavigationDestination> botonesVavegacion = [];
-
-    // 1. Estado (Lista de Deudores Global - Transparencia Total)
-    vistas.add(const ListaDeudores());
-    botonesVavegacion.add(const NavigationDestination(
-      icon: Icon(Icons.people_alt_outlined),
-      label: 'Estado',
-    ));
-
-
-
-    vistas.add(const HistorialPagos());
-    botonesVavegacion.add(const NavigationDestination(
-      icon: Icon(Icons.history_edu),
-      label: 'Pagos',
-    ));
-
-    // NOTA: Reportes se ha movido al DrawerLateral
-
-    // 3. Gestión de Actividades (SOLO ADMIN/SUPER ADMIN)
     final auth = Provider.of<ControladorAuth>(context);
-    final esAdminOpe = auth.usuarioActual?.rol == 'Admin' || auth.usuarioActual?.rol == 'SuperAdmin';
-    if (esAdminOpe) {
-      vistas.add(const GestionActividades());
-      botonesVavegacion.add(const NavigationDestination(
+    final grupoCtrl = Provider.of<ControladorGrupo>(context);
+
+    if (_cargandoInicial && !grupoCtrl.tieneGrupos) {
+      return Scaffold(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // Permisos reales del usuario DENTRO del salón activo
+    final esAdminEnSalon = grupoCtrl.esAdminActual;
+    final grupoIdActivo = grupoCtrl.grupoActual?.id ?? 0;
+
+    // DEFINICIÓN DINÁMICA DE VISTAS SEGÚN ROL EN EL SALÓN ACTIVO
+    // Cada vista tiene ValueKey(grupoIdActivo) para reiniciar filtros locales al cambiar de salón
+    final List<Widget> vistas = [
+      ListaDeudores(key: ValueKey('deudores_$grupoIdActivo')),
+      HistorialPagos(key: ValueKey('pagos_$grupoIdActivo')),
+    ];
+    final List<NavigationDestination> botonesNavegacion = [
+      const NavigationDestination(
+        icon: Icon(Icons.people_alt_outlined),
+        label: 'Estado',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.history_edu),
+        label: 'Pagos',
+      ),
+    ];
+
+    if (esAdminEnSalon) {
+      vistas.add(GestionActividades(key: ValueKey('actividades_$grupoIdActivo')));
+      botonesNavegacion.add(const NavigationDestination(
         icon: Icon(Icons.event_note_outlined),
         label: 'Actividades',
       ));
     }
 
-    // 4. Perfil (Para todos)
-    vistas.add(const PerfilUsuario());
-    botonesVavegacion.add(const NavigationDestination(
+    vistas.add(PerfilUsuario(key: ValueKey('perfil_$grupoIdActivo')));
+    botonesNavegacion.add(const NavigationDestination(
       icon: Icon(Icons.person_outline),
       label: 'Perfil',
     ));
 
-    // NOTA: Auditoría se ha movido al Drawer Lateral
-
-
-
-    // PROTECCIÓN CONTRA CRASH:
-    if (_indiceActual >= vistas.length) {
-      _indiceActual = 0;
-    }
+    // PROTECCIÓN CONTRA CRASH AL CAMBIAR DE UN SALÓN ADMIN (4 TABS) A MIEMBRO (3 TABS)
+    final indiceSeguro = (_indiceActual >= vistas.length) ? 0 : _indiceActual;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final grupoCtrl = Provider.of<ControladorGrupo>(context);
-    final nombreGrupo = grupoCtrl.grupoActual?.nombre ?? 'Tesorería InSOFT';
-    final codigoInvitacion = grupoCtrl.grupoActual?.codigoInvitacion ?? 'DSI-2026';
+    final grupoActual = grupoCtrl.grupoActual;
+    final nombreGrupo = grupoActual?.nombre ?? 'Tesorería InSOFT';
+    final codigoInvitacion = grupoActual?.codigoInvitacion ?? '';
+    final cupoTexto = grupoActual != null
+        ? '${grupoActual.totalMiembros}/${grupoActual.limiteMiembros} integrantes'
+        : '';
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -175,7 +221,7 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
         actions: [
           IconButton(
             icon: const Icon(Icons.swap_horiz_rounded),
-            tooltip: 'Mis Tesorerías',
+            tooltip: 'Mis Salones',
             onPressed: () => SelectorTesoreriasSheet.mostrar(context),
           ),
         ],
@@ -208,47 +254,72 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
                       nombreGrupo,
                       style: const TextStyle(
                         fontFamily: 'Poppins',
-                        color: Colors.white, 
-                        fontSize: 19, 
+                        color: Colors.white,
+                        fontSize: 18,
                         fontWeight: FontWeight.w900,
-                        letterSpacing: 0.5,
+                        letterSpacing: 0.4,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        'Código: $codigoInvitacion',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (codigoInvitacion.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Código: $codigoInvitacion',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        if (cupoTexto.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              cupoTexto,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      auth.usuarioActual?.nombre ?? '',
+                      '${auth.usuarioActual?.nombre ?? ''} (${grupoCtrl.rolActualEnGrupo})',
                       style: TextStyle(
                         fontFamily: 'Inter',
-                        color: Colors.white.withValues(alpha: 0.85), 
-                        fontSize: 14,
+                        color: Colors.white.withValues(alpha: 0.88),
+                        fontSize: 13,
                         fontWeight: FontWeight.bold,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
               ListTile(
                 leading: const Icon(Icons.switch_account_rounded),
-                title: const Text('Mis Tesorerías', style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('Cambiar o crear tesorería', style: TextStyle(color: Theme.of(context).colorScheme.secondary, fontSize: 11)),
+                title: const Text('Mis Salones / Tesorerías', style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('Cambiar, crear o unirte a otro salón', style: TextStyle(color: Theme.of(context).colorScheme.secondary, fontSize: 11)),
                 iconColor: isDark ? Colors.white : Theme.of(context).primaryColor,
                 textColor: isDark ? Colors.white : Theme.of(context).primaryColor,
                 onTap: () {
@@ -263,7 +334,7 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
                 iconColor: isDark ? Colors.white : Theme.of(context).primaryColor,
                 textColor: isDark ? Colors.white : Theme.of(context).primaryColor,
                 onTap: () {
-                  Navigator.pop(context); 
+                  Navigator.pop(context);
                   Navigator.pushNamed(context, '/portal_financiero');
                 },
               ),
@@ -274,7 +345,7 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
                 iconColor: isDark ? Colors.white : Theme.of(context).primaryColor,
                 textColor: isDark ? Colors.white : Theme.of(context).primaryColor,
                 onTap: () {
-                  Navigator.pop(context); 
+                  Navigator.pop(context);
                   Navigator.pushNamed(context, '/reportes');
                 },
               ),
@@ -299,13 +370,34 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
                   Navigator.pushNamed(context, '/insoft_analytics');
                 },
               ),
-              if (auth.usuarioActual?.rol == 'SuperAdmin' || auth.usuarioActual?.rol == 'Admin') ...[
+              ListTile(
+                leading: const Icon(Icons.qr_code_2_rounded, color: Color(0xFF742284)),
+                title: const Text('Pagar con Yape / Plin', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF742284))),
+                subtitle: const Text('Ver QR del salón y enviar comprobante', style: TextStyle(fontSize: 11)),
+                onTap: () {
+                  Navigator.pop(context);
+                  ModalPagarQr.mostrar(context);
+                },
+              ),
+              if (esAdminEnSalon) ...[
                 const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.tune_rounded, color: Colors.indigo),
+                  title: const Text(
+                    'Configuración del Salón',
+                    style: TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: const Text('QR Yape/Plin, WhatsApp, código y Sheets', style: TextStyle(color: Colors.grey, fontSize: 11)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, RutasApp.configuracionSalon);
+                  },
+                ),
                 ListTile(
                   leading: const Icon(Icons.settings_suggest_rounded, color: Colors.indigo),
                   title: const Text(
-                    'Ajustes de Administrador', 
-                    style: TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold)
+                    'Ajustes de Administrador',
+                    style: TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold),
                   ),
                   subtitle: const Text('Sincronizar Sheets y mantenimiento', style: TextStyle(color: Colors.grey)),
                   onTap: () {
@@ -320,25 +412,23 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
                 title: const Text('Cerrar Sesión', style: TextStyle(fontWeight: FontWeight.bold)),
                 iconColor: isDark ? Colors.white : Theme.of(context).primaryColor,
                 textColor: isDark ? Colors.white : Theme.of(context).primaryColor,
-                onTap: () {
-                   auth.cerrarSesion();
-                   Navigator.pushNamedAndRemoveUntil(context, '/inicio_sesion', (route) => false);
-                },
+                onTap: () => _cerrarSesionCompleta(context),
               ),
             ],
           ),
         ),
       ),
       body: IndexedStack(
-        index: _indiceActual,
+        key: ValueKey('stack_$grupoIdActivo'),
+        index: indiceSeguro,
         children: vistas,
       ),
-      floatingActionButton: _construirFAB(context, auth),
+      floatingActionButton: _construirFAB(context, grupoCtrl, indiceSeguro),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           border: Border(
             top: BorderSide(
-              color: isDark 
+              color: isDark
                   ? Colors.white.withValues(alpha: 0.05)
                   : Colors.black.withValues(alpha: 0.05),
               width: 1,
@@ -347,25 +437,17 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
         ),
         child: NavigationBar(
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          selectedIndex: _indiceActual,
+          selectedIndex: indiceSeguro,
           onDestinationSelected: (i) => setState(() => _indiceActual = i),
-          destinations: botonesVavegacion,
+          destinations: botonesNavegacion,
         ),
       ),
     );
   }
 
-  Widget? _construirFAB(BuildContext context, ControladorAuth auth) {
-    // Usaremos el índice para determinar qué FAB mostrar
-    
-    // 0: Estado Financiero -> Boton Whatsapp (Ayuda)
-    // 1: Mis Pagos -> Boton Whatsapp (Ayuda)
-    // 2: Gestion Actividades -> Boton Nueva Actividad
-    // 3: Perfil -> Boton Whatsapp (Ayuda)
-    
-    // Si estamos en Gestión de Actividades (que para Admin suele ser el índice 2)
-    final esAdmin = auth.usuarioActual?.rol == 'Admin' || auth.usuarioActual?.rol == 'SuperAdmin';
-    if (esAdmin && _indiceActual == 2) {
+  Widget? _construirFAB(BuildContext context, ControladorGrupo grupoCtrl, int indiceSeguro) {
+    final esAdmin = grupoCtrl.esAdminActual;
+    if (esAdmin && indiceSeguro == 2) {
       return FloatingActionButton.extended(
         heroTag: 'fab_actividad',
         backgroundColor: Theme.of(context).primaryColor,
@@ -375,18 +457,16 @@ class _MenuPrincipalState extends State<MenuPrincipal> {
       );
     }
 
-    // Para las otras pestañas, mostramos el botón de WhatsApp si no es la pestaña de Perfil (donde ya hay botones de contacto)
-    if (_indiceActual == 1 || _indiceActual == 0) {
+    if (indiceSeguro == 1 || indiceSeguro == 0) {
       return FloatingActionButton.extended(
         heroTag: 'fab_ayuda',
-        onPressed: _abrirWhatsApp,
+        onPressed: () => _abrirWhatsApp(grupoCtrl),
         backgroundColor: const Color(0xFF25D366),
         icon: const FaIcon(FontAwesomeIcons.whatsapp, color: Colors.white),
-        label: const Text('Consultar Admin', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        label: const Text('Consultar Tesorero', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       );
     }
 
     return null;
   }
 }
-

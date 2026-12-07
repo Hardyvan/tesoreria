@@ -15,12 +15,16 @@ import '../myPages/h_insoft_analytics.dart';
 import '../myPages/i_control_asistencia.dart';
 import '../myPages/j_terminos_condiciones.dart';
 import '../myPages/k_ajustes_admin.dart';
+import '../myPages/pantalla_bienvenida_salon.dart';
+import '../myPages/pantalla_configuracion_salon.dart';
 import '../myPagesBack/modelo_actividad.dart';
 
 class RutasApp {
   // Constantes de Rutas
   static const String inicioSesion = '/inicio_sesion';
   static const String menuPrincipal = '/menu_principal';
+  static const String bienvenidaSalon = '/bienvenida_salon';
+  static const String configuracionSalon = '/configuracion_salon';
   static const String estadoFinanciero = '/estado_financiero';
   static const String perfilUsuario = '/perfil_usuario';
   static const String gestionUsuarios = '/gestion_usuarios';
@@ -36,6 +40,8 @@ class RutasApp {
     return {
       inicioSesion: (_) => const InicioSesion(),
       menuPrincipal: (_) => const MenuPrincipal(),
+      bienvenidaSalon: (_) => const PantallaBienvenidaSalon(),
+      configuracionSalon: (_) => const PantallaConfiguracionSalon(),
       perfilUsuario: (_) => const PerfilUsuario(),
       gestionUsuarios: (_) => const GestionUsuarios(),
       estadoFinanciero: (_) => const ListaDeudores(),

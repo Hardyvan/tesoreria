@@ -10,6 +10,7 @@ import '../../myPagesBack/b_logica_estado_financiero.dart';
 import '../../myPagesBack/g_servicio_excel.dart';
 import '../../myPagesBack/h_servicio_pdf.dart';
 import '../../myPagesBack/a_logica_inicio_sesion.dart';
+import '../../myPagesBack/controlador_grupo.dart';
 import '../../myPagesTema/a_tema.dart';
 import '../myPagesTema/b_ui_kit.dart';
 import 'b_estado_financiero.dart';
@@ -87,7 +88,7 @@ class _ReporteFinancieroState extends State<ReporteFinanciero> {
     final finanzas = context.watch<ControladorFinanzas>();
     final currencyFormat = NumberFormat.currency(symbol: 'S/ ', decimalDigits: 2);
     final dateFormat = DateFormat('dd/MM HH:mm');
-    final esAdmin = context.read<ControladorAuth>().esAdmin;
+    final esAdmin = context.watch<ControladorGrupo>().esAdminActual;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -448,7 +449,7 @@ class _ReporteFinancieroState extends State<ReporteFinanciero> {
                   fontWeight: FontWeight.w500
                 ),
               ),
-              if (context.read<ControladorAuth>().usuarioActual?.rol == 'SuperAdmin')
+              if (context.watch<ControladorGrupo>().esSuperAdminActual)
                 InkWell(
                   onTap: () => _mostrarDialogoFondoBase(context, finanzas),
                   child: Container(

@@ -13,7 +13,13 @@ class ControladorUsuarios extends ChangeNotifier {
   List<Usuario> get usuarios => _usuarios;
   bool get cargando => _cargando;
 
-  // Listar todos los usuarios (Directo desde la API)
+  void limpiarEstado() {
+    _usuarios = [];
+    _cargando = false;
+    notifyListeners();
+  }
+
+  // Listar todos los usuarios del salón activo (Directo desde la API)
   Future<void> listarUsuarios() async {
     _cargando = true;
     notifyListeners();
@@ -42,7 +48,9 @@ class ControladorUsuarios extends ChangeNotifier {
             uid: u['uid']?.toString() ?? '',
             email: u['email']?.toString() ?? '',
             fotoUrl: u['foto_url']?.toString() ?? '',
-            rol: u['rol']?.toString() ?? 'Alumno',
+            rol: u['rol']?.toString() ?? 'Miembro',
+            tipoIntegrante: u['tipo_integrante']?.toString() ?? 'Alumno',
+            nombreAlumno: u['nombre_alumno']?.toString() ?? '',
             direccion: u['direccion']?.toString() ?? '',
             edad: u['edad'] is int ? u['edad'] : int.tryParse(u['edad'].toString()) ?? 0,
             sexo: u['sexo']?.toString() ?? '',

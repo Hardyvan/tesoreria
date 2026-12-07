@@ -1,13 +1,10 @@
-import 'dart:convert';
-import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
-import 'package:googleapis_auth/auth_io.dart';
-import 'package:http/http.dart' as http;
-
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+import '../services/api_client.dart';
 
 class GerenteNotificaciones {
   static final GerenteNotificaciones _instancia = GerenteNotificaciones._interno();
@@ -17,9 +14,10 @@ class GerenteNotificaciones {
   final FirebaseMessaging _fcm = FirebaseMessaging.instance;
   final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
 
-  // --- CONFIGURACIÓN FCM (ID DEL PROYECTO) ---
-  static const String _projectId = 'insoft-tesoreria';
-  static const List<String> _scopes = ['https://www.googleapis.com/auth/firebase.messaging'];
+  static const String _prefsTopicsKey = 'fcm_topics_salones_suscritos';
+
+  /// Topic FCM exclusivo y aislado por salón (evita notificaciones cruzadas entre colegios)
+  static String topicParaSalon(int grupoId) => '/topics/salon_$grupoId';
 
   // ===========================================================================
   // PARTE A: INICIALIZACIÓN Y RECEPCIÓN LOCAL
@@ -34,20 +32,52 @@ class GerenteNotificaciones {
 
       await _localNotifications.initialize(settings: initSettings);
     } catch (e) {
-      debugPrint('⚠️ Error iniciando Notificaciones Locales: $e');
+      debugPrint('Aviso iniciando Notificaciones Locales: $e');
     }
 
     try {
       await _fcm.requestPermission(alert: true, badge: true, sound: true);
-      await _fcm.subscribeToTopic('tesoreria');
+      // Desuscribir del topic global legacy para garantizar aislamiento entre salones
+      await _fcm.unsubscribeFromTopic('tesoreria');
 
       FirebaseMessaging.onMessage.listen((RemoteMessage message) {
         _mostrarNotificacionLocal(message);
       });
-      
-      debugPrint('✅ FCM Inicializado correctamente en GerenteNotificaciones.');
     } catch (e) {
-      debugPrint('⚠️ Advertencia FCM: $e');
+      debugPrint('Advertencia FCM: $e');
+    }
+  }
+
+  /// Suscribe el dispositivo SOLO a los topics de los salones a los que pertenece el usuario
+  Future<void> sincronizarSuscripcionesSalones(List<int> grupoIds) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final anteriores = (prefs.getStringList(_prefsTopicsKey) ?? []).toSet();
+      final nuevos = grupoIds.where((id) => id > 0).map((id) => 'salon_$id').toSet();
+
+      for (final viejo in anteriores.difference(nuevos)) {
+        await _fcm.unsubscribeFromTopic(viejo);
+      }
+      for (final nuevo in nuevos.difference(anteriores)) {
+        await _fcm.subscribeToTopic(nuevo);
+      }
+      await prefs.setStringList(_prefsTopicsKey, nuevos.toList());
+    } catch (e) {
+      debugPrint('Error sincronizando topics FCM por salón: $e');
+    }
+  }
+
+  /// Limpia todas las suscripciones de salones al cerrar sesión
+  Future<void> desuscribirTodosLosSalones() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final anteriores = prefs.getStringList(_prefsTopicsKey) ?? [];
+      for (final topic in anteriores) {
+        await _fcm.unsubscribeFromTopic(topic);
+      }
+      await prefs.remove(_prefsTopicsKey);
+    } catch (e) {
+      debugPrint('Error desuscribiendo topics FCM: $e');
     }
   }
 
@@ -67,7 +97,7 @@ class GerenteNotificaciones {
             channelDescription: 'Alertas generales y pagos',
             importance: Importance.max,
             priority: Priority.high,
-            color: Color(0xFF003366),
+            color: Color(0xFF1E3A8A),
             icon: 'ic_notification',
           ),
         ),
@@ -84,7 +114,7 @@ class GerenteNotificaciones {
 
     await _localNotifications.zonedSchedule(
       id: 0,
-      title: '🔔 Recordatorio de Tesorería',
+      title: 'Recordatorio de Tesorería',
       body: 'Tienes un saldo pendiente de S/ ${montoDeuda.toStringAsFixed(2)}. ¡Evita moras!',
       scheduledDate: _proximaInstancia(9),
       notificationDetails: const NotificationDetails(
@@ -99,12 +129,10 @@ class GerenteNotificaciones {
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       matchDateTimeComponents: DateTimeComponents.time,
     );
-    debugPrint('✅ Recordatorio programado para las 9:00 AM.');
   }
 
   Future<void> cancelarRecordatorios() async {
     await _localNotifications.cancel(id: 0);
-    debugPrint('✅ Recordatorios cancelados.');
   }
 
   tz.TZDateTime _proximaInstancia(int hora) {
@@ -117,70 +145,24 @@ class GerenteNotificaciones {
   }
 
   // ===========================================================================
-  // PARTE B: ENVÍO MASIVO / PUSH A OTROS (HTTP V1)
+  // PARTE B: ENVÍO PUSH SEGURO VÍA BACKEND PHP (SIN LLAVES PRIVADAS EN EL APK)
   // ===========================================================================
-  static Future<String?> _obtenerAccessToken() async {
-    try {
-      final jsonString = await rootBundle.loadString('assets/firebase_admin.json');
-      final credenciales = ServiceAccountCredentials.fromJson(jsonString);
-      final client = await clientViaServiceAccount(credenciales, _scopes);
-      
-      final token = client.credentials.accessToken.data;
-      client.close();
-      return token;
-    } catch (e) {
-      debugPrint('Error obteniendo Token FCM: $e');
-      return null;
-    }
-  }
-
   static Future<bool> enviarPush({
     required String tokenDestino,
     required String titulo,
     required String cuerpo,
   }) async {
+    if (ApiClient.grupoActivoId <= 0 || tokenDestino == '/topics/salon_0') {
+      return false;
+    }
     try {
-      final token = await _obtenerAccessToken();
-      if (token == null) return false;
-
-      final isTopic = tokenDestino.startsWith('/topics/');
-      final String targetKey = isTopic ? 'topic' : 'token';
-      final String targetValue = isTopic ? tokenDestino.replaceFirst('/topics/', '') : tokenDestino;
-
-      final url = Uri.parse('https://fcm.googleapis.com/v1/projects/$_projectId/messages:send');
-
-      final body = {
-        'message': {
-          targetKey: targetValue,
-          'notification': {
-            'title': titulo,
-            'body': cuerpo,
-          },
-          'data': {
-            'click_action': 'FLUTTER_NOTIFICATION_CLICK',
-            'status': 'done'
-          }
-        }
-      };
-
-      final response = await http.post(
-        url,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode(body),
-      );
-
-      if (response.statusCode == 200) {
-        debugPrint('✅ Push enviado a: $tokenDestino');
-        return true;
-      } else {
-        debugPrint('❌ FCM Error (${response.statusCode}): ${response.body}');
-        return false;
-      }
+      final res = await ApiClient().post('enviarNotificacionSalon', {
+        'titulo': titulo,
+        'cuerpo': cuerpo,
+      });
+      return res['ok'] == true;
     } catch (e) {
-      debugPrint('Error enviando push: $e');
+      debugPrint('Error enviando push vía API: $e');
       return false;
     }
   }

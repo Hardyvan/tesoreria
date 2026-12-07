@@ -1,29 +1,28 @@
 <?php
 /**
- * Rutas de Gestión de Gastos e Ingresos Extra - Tesorería API
+ * Rutas de Gestión de Gastos e Ingresos Extra - Tesorería API (Aislado por grupo_id)
  */
 
 switch ($accion) {
     case 'registrarIngresoExtra':
-        if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') { 
-            echo json_encode(['ok' => false, 'msj' => "No autorizado. Tu rol actual es: '$adminRol'"]); 
-            exit; 
+        if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => "No autorizado. Tu rol en este salón es: '$adminRol'"]);
+            exit;
         }
         $descripcion = $data['descripcion'];
-        $monto = $data['monto'];
+        $monto = (float)$data['monto'];
         $stmt = $pdo->prepare("INSERT INTO DSI_salon_ingresos_extra (grupo_id, descripcion, monto, fecha_ingreso, admin_id) VALUES (?, ?, ?, NOW(), ?)");
         if ($stmt->execute([$grupoId, $descripcion, $monto, $adminId])) {
             $ingresoId = $pdo->lastInsertId();
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Ingreso Extra', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, $grupoId, "Ingreso Extra S/ " . $monto . ": " . $descripcion]);
-            
-            // Obtener nombre del administrador
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Ingreso Extra', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Ingreso Extra S/ $monto: $descripcion", $dispositivoGlobal]);
+
             $stmtAdmin = $pdo->prepare("SELECT nombre FROM DSI_salon_usuarios WHERE id = ?");
             $stmtAdmin->execute([$adminId]);
             $adminRow = $stmtAdmin->fetch();
             $adminNombre = $adminRow ? $adminRow['nombre'] : "Admin ID: $adminId";
 
-            // Webhook Sync (enviamos ambos formatos de llaves para compatibilidad)
             sincronizarConGoogleSheets('INGRESO_EXTRA', [
                 'id' => $ingresoId,
                 'ingreso_id' => $ingresoId,
@@ -34,11 +33,11 @@ switch ($accion) {
                 'registrado_por_nombre' => $adminNombre,
                 'fecha_ingreso' => date('Y-m-d H:i:s')
             ]);
-            
+
             echo json_encode(['ok' => true]);
-        } else { 
+        } else {
             $err = $stmt->errorInfo();
-            echo json_encode(['ok' => false, 'msj' => 'Error BD: ' . $err[2]]); 
+            echo json_encode(['ok' => false, 'msj' => 'Error BD: ' . $err[2]]);
         }
         break;
 
@@ -48,35 +47,37 @@ switch ($accion) {
             echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
             exit;
         }
-        $gasto = $data['gasto'];
-        $stmt = $pdo->prepare("INSERT INTO DSI_salon_gastos (grupo_id, descripcion, monto, fecha_gasto, comprobante_url, actividad_id, admin_id, usuario_id) VALUES (?, ?, ?, NOW(), ?, ?, ?, ?)");
-        $actId = $gasto['actividadId'] ?? null;
+        $gasto = $data['gasto'] ?? [];
+        $actId = !empty($gasto['actividadId']) ? (int)$gasto['actividadId'] : null;
+        if ($actId !== null && !registroPerteneceAlGrupo($pdo, 'DSI_salon_actividades', $actId, $grupoId)) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'La actividad seleccionada no pertenece a este salón.']);
+            exit;
+        }
+
         $compUrl = $gasto['comprobanteUrl'] ?? null;
         $descripcion = $gasto['descripcion'];
-        $monto = $gasto['monto'];
+        $monto = (float)$gasto['monto'];
+
+        $stmt = $pdo->prepare("INSERT INTO DSI_salon_gastos (grupo_id, descripcion, monto, fecha_gasto, comprobante_url, actividad_id, admin_id, usuario_id) VALUES (?, ?, ?, NOW(), ?, ?, ?, ?)");
         if ($stmt->execute([$grupoId, $descripcion, $monto, $compUrl, $actId, $adminId, $adminId])) {
             $gastoId = $pdo->lastInsertId();
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Gasto', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, $grupoId, "Gasto S/ " . $monto . ": " . $descripcion]);
-            
-            // Obtener nombre de la actividad
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Gasto', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Gasto S/ $monto: $descripcion", $dispositivoGlobal]);
+
             $actividadTitulo = null;
             if ($actId) {
-                $stmtAct = $pdo->prepare("SELECT titulo FROM DSI_salon_actividades WHERE id = ?");
-                $stmtAct->execute([$actId]);
+                $stmtAct = $pdo->prepare("SELECT titulo FROM DSI_salon_actividades WHERE id = ? AND grupo_id = ?");
+                $stmtAct->execute([$actId, $grupoId]);
                 $actRow = $stmtAct->fetch();
-                if ($actRow) {
-                    $actividadTitulo = $actRow['titulo'];
-                }
+                if ($actRow) $actividadTitulo = $actRow['titulo'];
             }
 
-            // Obtener nombre del administrador responsable
             $stmtAdmin = $pdo->prepare("SELECT nombre FROM DSI_salon_usuarios WHERE id = ?");
             $stmtAdmin->execute([$adminId]);
             $adminRow = $stmtAdmin->fetch();
             $adminNombre = $adminRow ? $adminRow['nombre'] : "Admin ID: $adminId";
 
-            // Webhook Sync (enviamos ambos formatos de llaves para compatibilidad)
             sincronizarConGoogleSheets('GASTO_NUEVO', [
                 'id' => $gastoId,
                 'gasto_id' => $gastoId,
@@ -99,27 +100,33 @@ switch ($accion) {
         break;
 
     case 'eliminarGasto':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false]); exit; }
-        $gastoId = (int)$data['gastoId'];
-        
-        // Obtener el gasto antes de eliminarlo para el webhook
-        $stmtOld = $pdo->prepare("SELECT monto, descripcion FROM DSI_salon_gastos WHERE id = ?");
-        $stmtOld->execute([$gastoId]);
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
+        $gastoId = (int)($data['gastoId'] ?? 0);
+
+        $stmtOld = $pdo->prepare("SELECT monto, descripcion FROM DSI_salon_gastos WHERE id = ? AND grupo_id = ?");
+        $stmtOld->execute([$gastoId, $grupoId]);
         $gastoOld = $stmtOld->fetch();
+        if (!$gastoOld) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Gasto no encontrado en este salón.']);
+            exit;
+        }
 
-        $stmt = $pdo->prepare("DELETE FROM DSI_salon_gastos WHERE id = ?");
-        if ($stmt->execute([$gastoId])) {
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Eliminar Gasto', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Anuló el Gasto #$gastoId"]);
+        $stmt = $pdo->prepare("DELETE FROM DSI_salon_gastos WHERE id = ? AND grupo_id = ?");
+        if ($stmt->execute([$gastoId, $grupoId])) {
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Eliminar Gasto', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Anuló el Gasto #$gastoId", $dispositivoGlobal]);
 
-            if ($gastoOld) {
-                sincronizarConGoogleSheets('GASTO_ELIMINADO', [
-                    'id' => $gastoId,
-                    'gasto_id' => $gastoId,
-                    'monto' => $gastoOld['monto'],
-                    'descripcion' => $gastoOld['descripcion']
-                ]);
-            }
+            sincronizarConGoogleSheets('GASTO_ELIMINADO', [
+                'id' => $gastoId,
+                'gasto_id' => $gastoId,
+                'monto' => $gastoOld['monto'],
+                'descripcion' => $gastoOld['descripcion']
+            ]);
 
             echo json_encode(['ok' => true]);
         } else {
@@ -128,46 +135,52 @@ switch ($accion) {
         break;
 
     case 'editarGasto':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false]); exit; }
-        $gastoId = (int)$data['gastoId'];
-        $nuevoMonto = (float)$data['nuevoMonto'];
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
+        $gastoId = (int)($data['gastoId'] ?? 0);
+        $nuevoMonto = (float)($data['nuevoMonto'] ?? 0);
         $nuevaDescripcion = isset($data['nuevaDescripcion']) ? $data['nuevaDescripcion'] : null;
         $nuevaActividadId = isset($data['nuevaActividadId']) ? $data['nuevaActividadId'] : null;
 
-        // Si nuevaActividadId es 0 o vacío, guardarlo como NULL (Gasto general)
         if ($nuevaActividadId === 0 || $nuevaActividadId === '' || $nuevaActividadId === '0') {
             $nuevaActividadId = null;
+        } elseif ($nuevaActividadId !== null) {
+            $nuevaActividadId = (int)$nuevaActividadId;
+            if (!registroPerteneceAlGrupo($pdo, 'DSI_salon_actividades', $nuevaActividadId, $grupoId)) {
+                http_response_code(403);
+                echo json_encode(['ok' => false, 'msj' => 'La actividad destino no pertenece a este salón.']);
+                exit;
+            }
         }
 
-        // Obtener el gasto actual antes de actualizar
-        $stmtOld = $pdo->prepare("SELECT descripcion, monto, actividad_id FROM DSI_salon_gastos WHERE id = ?");
-        $stmtOld->execute([$gastoId]);
+        $stmtOld = $pdo->prepare("SELECT descripcion, monto, actividad_id FROM DSI_salon_gastos WHERE id = ? AND grupo_id = ?");
+        $stmtOld->execute([$gastoId, $grupoId]);
         $gastoOld = $stmtOld->fetch();
         if (!$gastoOld) {
-            echo json_encode(['ok' => false, 'msj' => 'Gasto no encontrado']);
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Gasto no encontrado en este salón.']);
             exit;
         }
 
         $descripcionFinal = ($nuevaDescripcion !== null) ? $nuevaDescripcion : $gastoOld['descripcion'];
         $actividadIdFinal = ($nuevaActividadId !== null) ? $nuevaActividadId : $gastoOld['actividad_id'];
 
-        $stmt = $pdo->prepare("UPDATE DSI_salon_gastos SET monto = ?, descripcion = ?, actividad_id = ? WHERE id = ?");
-        if ($stmt->execute([$nuevoMonto, $descripcionFinal, $actividadIdFinal, $gastoId])) {
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Editar Gasto', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Editó Gasto #$gastoId: Monto S/ $nuevoMonto, Desc: '$descripcionFinal'"]);
+        $stmt = $pdo->prepare("UPDATE DSI_salon_gastos SET monto = ?, descripcion = ?, actividad_id = ? WHERE id = ? AND grupo_id = ?");
+        if ($stmt->execute([$nuevoMonto, $descripcionFinal, $actividadIdFinal, $gastoId, $grupoId])) {
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Editar Gasto', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Editó Gasto #$gastoId: Monto S/ $nuevoMonto, Desc: '$descripcionFinal'", $dispositivoGlobal]);
 
-            // Obtener título de la actividad
             $actividadTitulo = null;
             if ($actividadIdFinal) {
-                $stmtAct = $pdo->prepare("SELECT titulo FROM DSI_salon_actividades WHERE id = ?");
-                $stmtAct->execute([$actividadIdFinal]);
+                $stmtAct = $pdo->prepare("SELECT titulo FROM DSI_salon_actividades WHERE id = ? AND grupo_id = ?");
+                $stmtAct->execute([$actividadIdFinal, $grupoId]);
                 $actRow = $stmtAct->fetch();
-                if ($actRow) {
-                    $actividadTitulo = $actRow['titulo'];
-                }
+                if ($actRow) $actividadTitulo = $actRow['titulo'];
             }
 
-            // Webhook Sync
             sincronizarConGoogleSheets('GASTO_EDITADO', [
                 'id' => $gastoId,
                 'gasto_id' => $gastoId,
@@ -186,26 +199,33 @@ switch ($accion) {
         break;
 
     case 'eliminarIngresoExtra':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false]); exit; }
-        $ingresoId = (int)$data['ingresoId'];
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
+        $ingresoId = (int)($data['ingresoId'] ?? 0);
 
-        $stmtOld = $pdo->prepare("SELECT descripcion, monto FROM DSI_salon_ingresos_extra WHERE id = ?");
-        $stmtOld->execute([$ingresoId]);
+        $stmtOld = $pdo->prepare("SELECT descripcion, monto FROM DSI_salon_ingresos_extra WHERE id = ? AND grupo_id = ?");
+        $stmtOld->execute([$ingresoId, $grupoId]);
         $extraOld = $stmtOld->fetch();
+        if (!$extraOld) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Ingreso extra no encontrado en este salón.']);
+            exit;
+        }
 
-        $stmt = $pdo->prepare("DELETE FROM DSI_salon_ingresos_extra WHERE id = ?");
-        if ($stmt->execute([$ingresoId])) {
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Eliminar Ingreso Extra', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Anuló el Ingreso Extra #$ingresoId"]);
+        $stmt = $pdo->prepare("DELETE FROM DSI_salon_ingresos_extra WHERE id = ? AND grupo_id = ?");
+        if ($stmt->execute([$ingresoId, $grupoId])) {
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Eliminar Ingreso Extra', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Anuló el Ingreso Extra #$ingresoId", $dispositivoGlobal]);
 
-            if ($extraOld) {
-                sincronizarConGoogleSheets('INGRESO_EXTRA_ELIMINADO', [
-                    'id' => $ingresoId,
-                    'ingreso_id' => $ingresoId,
-                    'descripcion' => $extraOld['descripcion'],
-                    'monto' => $extraOld['monto']
-                ]);
-            }
+            sincronizarConGoogleSheets('INGRESO_EXTRA_ELIMINADO', [
+                'id' => $ingresoId,
+                'ingreso_id' => $ingresoId,
+                'descripcion' => $extraOld['descripcion'],
+                'monto' => $extraOld['monto']
+            ]);
 
             echo json_encode(['ok' => true]);
         } else {
@@ -214,27 +234,31 @@ switch ($accion) {
         break;
 
     case 'editarIngresoExtra':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false]); exit; }
-        $ingresoId = (int)$data['ingresoId'];
-        $nuevoMonto = (float)$data['nuevoMonto'];
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
+        $ingresoId = (int)($data['ingresoId'] ?? 0);
+        $nuevoMonto = (float)($data['nuevoMonto'] ?? 0);
         $nuevaDescripcion = isset($data['nuevaDescripcion']) ? $data['nuevaDescripcion'] : null;
 
-        $stmtOld = $pdo->prepare("SELECT descripcion, monto FROM DSI_salon_ingresos_extra WHERE id = ?");
-        $stmtOld->execute([$ingresoId]);
+        $stmtOld = $pdo->prepare("SELECT descripcion, monto FROM DSI_salon_ingresos_extra WHERE id = ? AND grupo_id = ?");
+        $stmtOld->execute([$ingresoId, $grupoId]);
         $extraOld = $stmtOld->fetch();
         if (!$extraOld) {
-            echo json_encode(['ok' => false, 'msj' => 'Ingreso extra no encontrado']);
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Ingreso extra no encontrado en este salón.']);
             exit;
         }
 
         $descripcionFinal = ($nuevaDescripcion !== null) ? $nuevaDescripcion : $extraOld['descripcion'];
 
-        $stmt = $pdo->prepare("UPDATE DSI_salon_ingresos_extra SET monto = ?, descripcion = ? WHERE id = ?");
-        if ($stmt->execute([$nuevoMonto, $descripcionFinal, $ingresoId])) {
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Editar Ingreso Extra', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Editó Ingreso Extra #$ingresoId: Monto S/ $nuevoMonto, Desc: '$descripcionFinal'"]);
+        $stmt = $pdo->prepare("UPDATE DSI_salon_ingresos_extra SET monto = ?, descripcion = ? WHERE id = ? AND grupo_id = ?");
+        if ($stmt->execute([$nuevoMonto, $descripcionFinal, $ingresoId, $grupoId])) {
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Editar Ingreso Extra', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Editó Ingreso Extra #$ingresoId: Monto S/ $nuevoMonto, Desc: '$descripcionFinal'", $dispositivoGlobal]);
 
-            // Webhook Sync
             sincronizarConGoogleSheets('INGRESO_EXTRA_EDITADO', [
                 'id' => $ingresoId,
                 'ingreso_id' => $ingresoId,

@@ -16,14 +16,21 @@ class ControladorActividades extends ChangeNotifier {
   List<Actividad> get actividades => _actividades;
   bool get cargando => _cargando;
 
-  ControladorActividades() {
-    unawaited(cargarCache());
+  String _cacheKey() => 'g_${api_ext.ApiClient.grupoActivoId}_cache_actividades';
+
+  void limpiarEstado() {
+    _actividades = [];
+    _cargando = false;
+    notifyListeners();
   }
 
+  ControladorActividades();
+
   Future<void> cargarCache() async {
+    if (api_ext.ApiClient.grupoActivoId <= 0) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final cacheData = prefs.getString('cache_actividades');
+      final cacheData = prefs.getString(_cacheKey());
       if (cacheData != null) {
         final List<dynamic> datos = jsonDecode(cacheData);
         _actividades = datos.map((fila) => Actividad.desdeMapa(Map<String, dynamic>.from(fila))).toList();
@@ -35,6 +42,7 @@ class ControladorActividades extends ChangeNotifier {
   }
 
   Future<void> _guardarCacheLocal() async {
+    if (api_ext.ApiClient.grupoActivoId <= 0) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final listado = _actividades.map((a) => {
@@ -47,7 +55,7 @@ class ControladorActividades extends ChangeNotifier {
         'requiere_asistencia': a.requiereAsistencia ? 1 : 0,
         'multa_inasistencia': a.multaInasistencia,
       }).toList();
-      await prefs.setString('cache_actividades', jsonEncode(listado));
+      await prefs.setString(_cacheKey(), jsonEncode(listado));
     } catch (e) {
       debugPrint('Error guardando cache actividades: $e');
     }
@@ -94,7 +102,7 @@ class ControladorActividades extends ChangeNotifier {
         // Push notification masiva a todos los usuarios del aula
         try {
            unawaited(GerenteNotificaciones.enviarPush(
-              tokenDestino: '/topics/tesoreria',
+              tokenDestino: GerenteNotificaciones.topicParaSalon(api_ext.ApiClient.grupoActivoId),
               titulo: '📢 Nueva Actividad Creada',
               cuerpo: 'El administrador ${usuario.nombre.toFirstName()} ha registrado "$titulo" (Costo: ${costo.toSoles()}). ¡Revisa tu estado de cuenta!',
            ));

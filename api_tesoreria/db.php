@@ -68,11 +68,12 @@ function getDBConnection(): PDO {
         
         return $pdo;
     } catch (\PDOException $e) {
+        error_log('[InSOFT Tesoreria DB Error] ' . $e->getMessage());
         http_response_code(500);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode([
             'ok' => false,
-            'msj' => 'Error de conexión con la base de datos de Tesorería: ' . $e->getMessage()
+            'msj' => 'Error temporal de conexión con la base de datos. Inténtalo nuevamente.'
         ]);
         exit;
     }

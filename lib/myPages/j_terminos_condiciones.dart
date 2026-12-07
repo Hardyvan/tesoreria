@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../myPagesBack/a_logica_inicio_sesion.dart';
+import '../myPagesBack/controlador_grupo.dart';
 import '../myPagesTema/a_tema.dart';
 import '../myPagesTema/b_ui_kit.dart';
 import '../myMenu/b_rutas_app.dart';
@@ -39,7 +40,11 @@ class _PantallaTerminosState extends State<PantallaTerminos> {
           }
         } else {
           if (mounted) {
-            await Navigator.pushReplacementNamed(context, RutasApp.menuPrincipal);
+            final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+            await grupoCtrl.cargarMisGrupos(usuario.id, forzar: true);
+            if (!mounted) return;
+            final destino = grupoCtrl.tieneGrupos ? RutasApp.menuPrincipal : RutasApp.bienvenidaSalon;
+            await Navigator.pushReplacementNamed(context, destino);
           }
         }
       }
@@ -86,7 +91,7 @@ class _PantallaTerminosState extends State<PantallaTerminos> {
             children: [
               // 1. Mensaje de bienvenida
               Text(
-                '¡Bienvenido a DSI Tesorería!',
+                '¡Bienvenido a InSOFT Tesorería!',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.poppins(
                   fontSize: 20,
@@ -214,9 +219,9 @@ class _PantallaTerminosState extends State<PantallaTerminos> {
   }
 
   String _obtenerTextoTerminos() {
-    return 'TÉRMINOS Y CONDICIONES DE USO - DSI TESORERÍA\n\n'
+    return 'TÉRMINOS Y CONDICIONES DE USO - INSOFT TESORERÍA\n\n'
         '1. OBJETO Y ALCANCE\n'
-        'La aplicación "DSI Tesorería" es una herramienta privada diseñada con el propósito de optimizar la gestión financiera, el control de ingresos, los pagos de actividades y el registro de egresos de la sección del salón de clases. Su uso está estrictamente restringido a los alumnos autorizados y personal administrativo de la coordinación de la sección.\n\n'
+        'La aplicación "InSOFT Tesorería" es una plataforma multi-salón diseñada para optimizar la gestión financiera, el control de ingresos, los pagos de actividades y el registro de egresos de salones, promociones, juntas y grupos autorizados. Cada salón opera en un espacio privado e independiente al que solo acceden sus integrantes mediante invitación.\n\n'
         '2. POLÍTICA DE TRANSPARENCIA Y DATOS PÚBLICOS\n'
         'Con el objetivo de garantizar la total honestidad y claridad en el manejo de los fondos del salón, los usuarios entienden y aceptan que:\n'
         'a) El saldo general de caja, las actividades planificadas y el Kardex con el historial de todos los movimientos de efectivo (ingresos y gastos) serán visibles y transparentes para todos los integrantes registrados.\n'

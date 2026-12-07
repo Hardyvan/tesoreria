@@ -1,13 +1,10 @@
 <?php
 /**
- * Rutas de Finanzas, Reportes y Kardex - Tesorería API
+ * Rutas de Finanzas, Reportes y Kardex - Tesorería API (100% Aislado por grupo_id)
  */
 
 switch ($accion) {
     case 'obtenerResumenGeneral':
-        // Abierto a todos los usuarios por política de transparencia (para ver saldo en tiempo real)
-        
-        // Ingresos y Gastos Globales filtrados por grupo_id (Solo confirmados)
         $stmtP = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE confirmado = 1 AND grupo_id = ?");
         $stmtP->execute([$grupoId]);
         $pagos = (float)$stmtP->fetchColumn();
@@ -23,11 +20,11 @@ switch ($accion) {
         $stmtF = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_fondo_base WHERE grupo_id = ?");
         $stmtF->execute([$grupoId]);
         $fondoBase = (float)$stmtF->fetchColumn();
-        
+
         $stmtFL = $pdo->prepare("SELECT motivo FROM DSI_salon_fondo_base WHERE grupo_id = ? ORDER BY id DESC LIMIT 1");
         $stmtFL->execute([$grupoId]);
         $motivoFondo = $stmtFL->fetch()['motivo'] ?? '';
-        
+
         echo json_encode([
             'ok' => true,
             'resumen' => [
@@ -41,38 +38,39 @@ switch ($accion) {
         break;
 
     case 'obtenerHistorialKardex':
-        // Abierto a todos los usuarios por política de transparencia (historial de movimientos)
         $limit = isset($data['limit']) ? (int)$data['limit'] : 20;
         $offset = isset($data['offset']) ? (int)$data['offset'] : 0;
-        
+
         $sql = "
             SELECT 
                 'I' AS tipo, p.id AS id_movimiento, CONCAT('Pago: ', u.nombre) AS descripcion, p.monto AS monto, p.fecha_pago AS fecha, p.actividad_id AS actividad_id
             FROM DSI_salon_pagos p
             JOIN DSI_salon_usuarios u ON p.usuario_id = u.id
-            WHERE p.confirmado = 1 AND p.grupo_id = :grupo_id
+            WHERE p.confirmado = 1 AND p.grupo_id = :g1
 
             UNION ALL
 
             SELECT 'E' AS tipo, g.id AS id_movimiento, g.descripcion AS descripcion, g.monto AS monto, g.fecha_gasto AS fecha, g.actividad_id AS actividad_id
             FROM DSI_salon_gastos g
-            WHERE g.grupo_id = :grupo_id
+            WHERE g.grupo_id = :g2
 
             UNION ALL
 
             SELECT 'X' AS tipo, i.id AS id_movimiento, i.descripcion AS descripcion, i.monto AS monto, i.fecha_ingreso AS fecha, NULL AS actividad_id
             FROM DSI_salon_ingresos_extra i
-            WHERE i.grupo_id = :grupo_id
+            WHERE i.grupo_id = :g3
 
             ORDER BY fecha DESC
             LIMIT :limit OFFSET :offset
         ";
         $stmt = $pdo->prepare($sql);
-        $stmt->bindValue(':grupo_id', $grupoId, PDO::PARAM_INT);
+        $stmt->bindValue(':g1', $grupoId, PDO::PARAM_INT);
+        $stmt->bindValue(':g2', $grupoId, PDO::PARAM_INT);
+        $stmt->bindValue(':g3', $grupoId, PDO::PARAM_INT);
         $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
         $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
         $stmt->execute();
-        
+
         $resultados = $stmt->fetchAll();
         foreach ($resultados as &$fila) {
             $fila['monto'] = (float)$fila['monto'];
@@ -82,54 +80,54 @@ switch ($accion) {
         break;
 
     case 'obtenerReporteDeudores':
-        // Abierto a cualquier usuario autenticado (para llenar la pestaña "Estado" en la app)
         $actividadId = isset($data['actividad_id']) ? (int)$data['actividad_id'] : 0;
-        
+
         if ($actividadId > 0) {
-            // Obtener el costo de la actividad específica
-            $stmtAct = $pdo->prepare("SELECT costo FROM DSI_salon_actividades WHERE id = ?");
-            $stmtAct->execute([$actividadId]);
+            $stmtAct = $pdo->prepare("SELECT costo FROM DSI_salon_actividades WHERE id = ? AND grupo_id = ?");
+            $stmtAct->execute([$actividadId, $grupoId]);
             $actInfo = $stmtAct->fetch();
-            $costoActividad = $actInfo ? (float)$actInfo['costo'] : 0.0;
-            
+            if (!$actInfo) {
+                echo json_encode(['ok' => true, 'datos' => []]);
+                exit;
+            }
+            $costoActividad = (float)$actInfo['costo'];
+
             $sql = "
                 SELECT 
                     u.id, 
                     u.nombre, 
                     u.foto_url,
                     u.celular,
-                    -- Verificar si está exonerado
-                    (SELECT COUNT(1) FROM DSI_salon_exoneraciones WHERE usuario_id = u.id AND actividad_id = ?) as es_exonerado,
-                    -- Multas asociadas a esta actividad específica
-                    (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND actividad_id = ? AND estado = 'falto') as total_multas,
-                    -- Total pagado para esta actividad específica
-                    (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND actividad_id = ? AND confirmado = 1) as total_pagado
-                FROM DSI_salon_usuarios u
-                WHERE u.rol IN ('Alumno', 'Admin') AND u.id != 1
+                    ug.rol as rol_grupo,
+                    ug.tipo_integrante,
+                    ug.nombre_alumno,
+                    (SELECT COUNT(1) FROM DSI_salon_exoneraciones WHERE usuario_id = u.id AND actividad_id = ? AND grupo_id = ?) as es_exonerado,
+                    (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND actividad_id = ? AND grupo_id = ? AND estado = 'falto') as total_multas,
+                    (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND actividad_id = ? AND grupo_id = ? AND confirmado = 1) as total_pagado
+                FROM DSI_usuario_grupos ug
+                JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+                WHERE ug.grupo_id = ? AND ug.estado = 1
                 ORDER BY u.nombre ASC
             ";
             $stmt = $pdo->prepare($sql);
-            $stmt->execute([$actividadId, $actividadId, $actividadId]);
+            $stmt->execute([$actividadId, $grupoId, $actividadId, $grupoId, $actividadId, $grupoId, $grupoId]);
             $results = $stmt->fetchAll();
-            
+
             foreach ($results as &$fila) {
                 $esExonerado = (int)$fila['es_exonerado'] > 0;
                 $costoBase = $esExonerado ? 0.0 : $costoActividad;
                 $totalMultas = (float)$fila['total_multas'];
-                
+
                 $totalPagar = $costoBase + $totalMultas;
                 $totalPagado = (float)$fila['total_pagado'];
-                $deuda = $totalPagar - $totalPagado;
-                if ($deuda < 0) $deuda = 0.0;
-                
+                $deuda = max(0.0, $totalPagar - $totalPagado);
+
                 $fila['deuda'] = $deuda;
-                
                 if ($esExonerado && $deuda <= 0) {
                     $fila['estado'] = 'Exonerado';
                 } else {
                     $fila['estado'] = $deuda > 0 ? 'Deudor' : 'Al día';
                 }
-                
                 $fila['total_a_pagar'] = $totalPagar;
                 $fila['total_pagado'] = $totalPagado;
             }
@@ -140,26 +138,31 @@ switch ($accion) {
                     u.nombre, 
                     u.foto_url,
                     u.celular,
+                    ug.rol as rol_grupo,
+                    ug.tipo_integrante,
+                    ug.nombre_alumno,
                     ((SELECT COALESCE(SUM(act.costo), 0) FROM DSI_salon_actividades act 
-                      WHERE act.estado = 1 
+                      WHERE act.estado = 1 AND act.grupo_id = ?
                       AND NOT EXISTS (
                           SELECT 1 FROM DSI_salon_exoneraciones ex 
-                          WHERE ex.usuario_id = u.id AND ex.actividad_id = act.id
+                          WHERE ex.usuario_id = u.id AND ex.actividad_id = act.id AND ex.grupo_id = ?
                       )) + 
-                     (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND estado = 'falto')) as total_a_pagar,
-                    (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND confirmado = 1) as total_pagado
-                FROM DSI_salon_usuarios u
-                WHERE u.rol IN ('Alumno', 'Admin') AND u.id != 1
+                     (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND grupo_id = ? AND estado = 'falto')) as total_a_pagar,
+                    (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND grupo_id = ? AND confirmado = 1) as total_pagado
+                FROM DSI_usuario_grupos ug
+                JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+                WHERE ug.grupo_id = ? AND ug.estado = 1
                 ORDER BY u.nombre ASC
             ";
-            $stmt = $pdo->query($sql);
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute([$grupoId, $grupoId, $grupoId, $grupoId, $grupoId]);
             $results = $stmt->fetchAll();
-            
+
             foreach ($results as &$fila) {
                 $totalPagar = (float)$fila['total_a_pagar'];
                 $totalPagado = (float)$fila['total_pagado'];
-                $deuda = $totalPagar - $totalPagado;
-                
+                $deuda = max(0.0, $totalPagar - $totalPagado);
+
                 $fila['deuda'] = $deuda;
                 $fila['estado'] = $deuda > 0 ? 'Deudor' : 'Al día';
                 $fila['total_a_pagar'] = $totalPagar;
@@ -175,32 +178,33 @@ switch ($accion) {
               a.id, 
               a.titulo, 
               a.costo,
-              (SELECT COUNT(1) FROM DSI_salon_usuarios u 
-               WHERE u.rol IN ('Alumno', 'Admin') AND u.estado = 1 AND u.id != 1
+              (SELECT COUNT(1) FROM DSI_usuario_grupos ug 
+               WHERE ug.grupo_id = :g1 AND ug.estado = 1
                AND NOT EXISTS (
                    SELECT 1 FROM DSI_salon_exoneraciones ex 
-                   WHERE ex.usuario_id = u.id AND ex.actividad_id = a.id
+                   WHERE ex.usuario_id = ug.usuario_id AND ex.actividad_id = a.id AND ex.grupo_id = :g2
                )) as total_alumnos,
-              (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos p WHERE p.actividad_id = a.id AND p.confirmado = 1) as recaudado,
-              (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_gastos g WHERE g.actividad_id = a.id) as gastado
+              (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos p WHERE p.actividad_id = a.id AND p.grupo_id = :g3 AND p.confirmado = 1) as recaudado,
+              (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_gastos g WHERE g.actividad_id = a.id AND g.grupo_id = :g4) as gastado
             FROM DSI_salon_actividades a
-            WHERE a.estado = 1
+            WHERE a.estado = 1 AND a.grupo_id = :g5
             ORDER BY a.fecha_creacion DESC
         ";
-        $stmt = $pdo->query($sql);
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute([':g1' => $grupoId, ':g2' => $grupoId, ':g3' => $grupoId, ':g4' => $grupoId, ':g5' => $grupoId]);
         $results = $stmt->fetchAll();
-        
+
         $lista = [];
         foreach ($results as $fila) {
             $costo = (float)$fila['costo'];
             $totalAlumnos = (int)$fila['total_alumnos'];
             $recaudado = (float)$fila['recaudado'];
             $gastado = (float)$fila['gastado'];
-            
+
             $metaTotal = $costo * $totalAlumnos;
             $progreso = $metaTotal > 0 ? ($recaudado / $metaTotal) : 0.0;
             if ($progreso > 1.0) $progreso = 1.0;
-            
+
             $lista[] = [
                 'id' => $fila['id'],
                 'titulo' => $fila['titulo'],
@@ -220,65 +224,66 @@ switch ($accion) {
         $fin = $data['fin'];
         $inicioFull = $inicio . ' 00:00:00';
         $finFull = $fin . ' 23:59:59';
-        
-        $stmtI = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_pagos WHERE confirmado = 1 AND fecha_pago BETWEEN ? AND ?");
-        $stmtI->execute([$inicioFull, $finFull]);
+
+        $stmtI = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_pagos WHERE confirmado = 1 AND grupo_id = ? AND fecha_pago BETWEEN ? AND ?");
+        $stmtI->execute([$grupoId, $inicioFull, $finFull]);
         $totalIngresos = (float)$stmtI->fetch()['total'];
-        
-        $stmtG = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_gastos WHERE fecha_gasto BETWEEN ? AND ?");
-        $stmtG->execute([$inicioFull, $finFull]);
+
+        $stmtG = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_gastos WHERE grupo_id = ? AND fecha_gasto BETWEEN ? AND ?");
+        $stmtG->execute([$grupoId, $inicioFull, $finFull]);
         $totalGastos = (float)$stmtG->fetch()['total'];
-        
-        $stmtE = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_ingresos_extra WHERE fecha_ingreso BETWEEN ? AND ?");
-        $stmtE->execute([$inicioFull, $finFull]);
+
+        $stmtE = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_ingresos_extra WHERE grupo_id = ? AND fecha_ingreso BETWEEN ? AND ?");
+        $stmtE->execute([$grupoId, $inicioFull, $finFull]);
         $totalExtra = (float)$stmtE->fetch()['total'];
-        
+
         $totalIngresos += $totalExtra;
-        
+
         $sqlDes = "
             SELECT 
                 a.id, a.titulo,
-                (SELECT COALESCE(SUM(p.monto), 0) FROM DSI_salon_pagos p WHERE p.actividad_id = a.id AND p.confirmado = 1 AND p.fecha_pago BETWEEN ? AND ?) as ingresos,
-                (SELECT COALESCE(SUM(g.monto), 0) FROM DSI_salon_gastos g WHERE g.actividad_id = a.id AND g.fecha_gasto BETWEEN ? AND ?) as gastos
+                (SELECT COALESCE(SUM(p.monto), 0) FROM DSI_salon_pagos p WHERE p.actividad_id = a.id AND p.grupo_id = ? AND p.confirmado = 1 AND p.fecha_pago BETWEEN ? AND ?) as ingresos,
+                (SELECT COALESCE(SUM(g.monto), 0) FROM DSI_salon_gastos g WHERE g.actividad_id = a.id AND g.grupo_id = ? AND g.fecha_gasto BETWEEN ? AND ?) as gastos
             FROM DSI_salon_actividades a
+            WHERE a.grupo_id = ?
             ORDER BY a.fecha_creacion DESC
         ";
         $stmtDes = $pdo->prepare($sqlDes);
-        $stmtDes->execute([$inicioFull, $finFull, $inicioFull, $finFull]);
+        $stmtDes->execute([$grupoId, $inicioFull, $finFull, $grupoId, $inicioFull, $finFull, $grupoId]);
         $desgloseRaw = $stmtDes->fetchAll();
         $desglose = [];
         foreach ($desgloseRaw as $d) {
             $ing = (float)$d['ingresos'];
             $gas = (float)$d['gastos'];
-            $desglose[] = [ 'titulo' => $d['titulo'], 'ingresos' => $ing, 'gastos' => $gas, 'utilidad' => $ing - $gas ];
+            $desglose[] = ['titulo' => $d['titulo'], 'ingresos' => $ing, 'gastos' => $gas, 'utilidad' => $ing - $gas];
         }
         if ($totalExtra > 0) {
             array_unshift($desglose, ['titulo' => 'DONACIONES / EXTRAS', 'ingresos' => $totalExtra, 'gastos' => 0.0, 'utilidad' => $totalExtra]);
         }
-        
+
         $sqlAdm = "
             SELECT admin_nombre, SUM(total) as total
             FROM (
                 SELECT COALESCE(u.nombre, 'Sistema/Manual') as admin_nombre, p.monto as total
                 FROM DSI_salon_pagos p
                 LEFT JOIN DSI_salon_usuarios u ON p.admin_id = u.id
-                WHERE p.confirmado = 1 AND p.fecha_pago BETWEEN ? AND ?
+                WHERE p.confirmado = 1 AND p.grupo_id = ? AND p.fecha_pago BETWEEN ? AND ?
                 
                 UNION ALL
                 
                 SELECT COALESCE(u.nombre, 'Sistema/Manual') as admin_nombre, e.monto as total
                 FROM DSI_salon_ingresos_extra e
                 LEFT JOIN DSI_salon_usuarios u ON e.admin_id = u.id
-                WHERE e.fecha_ingreso BETWEEN ? AND ?
+                WHERE e.grupo_id = ? AND e.fecha_ingreso BETWEEN ? AND ?
             ) t
             GROUP BY admin_nombre
             ORDER BY total DESC
         ";
         $stmtAdm = $pdo->prepare($sqlAdm);
-        $stmtAdm->execute([$inicioFull, $finFull, $inicioFull, $finFull]);
+        $stmtAdm->execute([$grupoId, $inicioFull, $finFull, $grupoId, $inicioFull, $finFull]);
         $recaudacionAdmins = $stmtAdm->fetchAll();
         foreach ($recaudacionAdmins as &$ra) { $ra['total'] = (float)$ra['total']; }
-        
+
         echo json_encode([
             'ok' => true,
             'totalIngresos' => $totalIngresos,
@@ -290,87 +295,106 @@ switch ($accion) {
         break;
 
     case 'obtenerDatosExcel':
-        // Abierto a todos los usuarios para permitir la descarga del resumen oficial en Excel
-        // 1. Deudores
-        $sqlDeudores = "
+        // 1. Deudores del salón
+        $stmtDeudores = $pdo->prepare("
             SELECT 
-                u.id, u.nombre, u.rol, u.celular,
+                u.id, u.nombre, ug.rol, u.celular, ug.tipo_integrante, ug.nombre_alumno,
                 ((SELECT COALESCE(SUM(act.costo), 0) FROM DSI_salon_actividades act 
-                  WHERE act.estado = 1 
+                  WHERE act.estado = 1 AND act.grupo_id = ?
                   AND NOT EXISTS (
                       SELECT 1 FROM DSI_salon_exoneraciones ex 
-                      WHERE ex.usuario_id = u.id AND ex.actividad_id = act.id
+                      WHERE ex.usuario_id = u.id AND ex.actividad_id = act.id AND ex.grupo_id = ?
                   )) + 
-                 (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND estado = 'falto')) as total_a_pagar,
-                (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND confirmado = 1) as total_pagado
-            FROM DSI_salon_usuarios u
-            WHERE u.rol IN ('Alumno', 'Admin') AND u.id != 1 ORDER BY u.nombre
-        ";
-        $resDeudores = $pdo->query($sqlDeudores)->fetchAll();
+                 (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND grupo_id = ? AND estado = 'falto')) as total_a_pagar,
+                (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND grupo_id = ? AND confirmado = 1) as total_pagado
+            FROM DSI_usuario_grupos ug
+            JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+            WHERE ug.grupo_id = ? AND ug.estado = 1
+            ORDER BY u.nombre ASC
+        ");
+        $stmtDeudores->execute([$grupoId, $grupoId, $grupoId, $grupoId, $grupoId]);
+        $resDeudores = $stmtDeudores->fetchAll();
 
-        // 2. Pagos
-        $sqlPagos = "
+        // 2. Pagos del salón
+        $stmtPagos = $pdo->prepare("
             SELECT p.id, u.nombre as alumno, a.titulo as actividad, p.monto, p.monto_multa, p.metodo_pago, p.fecha_pago, admin.nombre as recaudador
             FROM DSI_salon_pagos p
             JOIN DSI_salon_usuarios u ON p.usuario_id = u.id
             JOIN DSI_salon_actividades a ON p.actividad_id = a.id
             LEFT JOIN DSI_salon_usuarios admin ON p.admin_id = admin.id
-            WHERE p.confirmado = 1 ORDER BY p.fecha_pago DESC
-        ";
-        $resPagos = $pdo->query($sqlPagos)->fetchAll();
+            WHERE p.confirmado = 1 AND p.grupo_id = ?
+            ORDER BY p.fecha_pago DESC
+        ");
+        $stmtPagos->execute([$grupoId]);
+        $resPagos = $stmtPagos->fetchAll();
 
-        // 3. Gastos
-        $sqlGastos = "
+        // 3. Gastos del salón
+        $stmtGastos = $pdo->prepare("
             SELECT g.id, g.descripcion, a.titulo as actividad, u.nombre as responsable, g.monto, g.fecha_gasto, g.comprobante_url
             FROM DSI_salon_gastos g
             LEFT JOIN DSI_salon_actividades a ON g.actividad_id = a.id
             LEFT JOIN DSI_salon_usuarios u ON g.admin_id = u.id
+            WHERE g.grupo_id = ?
             ORDER BY g.fecha_gasto DESC
-        ";
-        $resGastos = $pdo->query($sqlGastos)->fetchAll();
+        ");
+        $stmtGastos->execute([$grupoId]);
+        $resGastos = $stmtGastos->fetchAll();
 
-        // 4. Extras
-        $sqlExtras = "
+        // 4. Extras del salón
+        $stmtExtras = $pdo->prepare("
             SELECT i.id, i.descripcion, i.monto, i.fecha_ingreso, u.nombre as responsable
             FROM DSI_salon_ingresos_extra i
             LEFT JOIN DSI_salon_usuarios u ON i.admin_id = u.id
+            WHERE i.grupo_id = ?
             ORDER BY i.fecha_ingreso DESC
-        ";
-        $resExtras = $pdo->query($sqlExtras)->fetchAll();
+        ");
+        $stmtExtras->execute([$grupoId]);
+        $resExtras = $stmtExtras->fetchAll();
 
-        // 4.5 Asistencias
-        $sqlAsistencias = "
+        // 4.5 Asistencias del salón
+        $stmtAsist = $pdo->prepare("
             SELECT u.nombre as alumno, a.titulo as actividad, asi.estado, asi.monto_multa, a.fecha_creacion
             FROM DSI_salon_asistencias asi
             JOIN DSI_salon_usuarios u ON asi.usuario_id = u.id
             JOIN DSI_salon_actividades a ON asi.actividad_id = a.id
+            WHERE asi.grupo_id = ?
             ORDER BY a.fecha_creacion DESC, u.nombre ASC
-        ";
-        $resAsistencias = $pdo->query($sqlAsistencias)->fetchAll();
-        
-        // 5. Fondo Base (Historial completo para el reporte)
-        $sqlFondo = "SELECT monto, motivo, fecha_apertura FROM DSI_salon_fondo_base ORDER BY fecha_apertura DESC";
-        $resFondo = $pdo->query($sqlFondo)->fetchAll();
+        ");
+        $stmtAsist->execute([$grupoId]);
+        $resAsistencias = $stmtAsist->fetchAll();
 
-        // 5.5 Actividades activas
-        $sqlActividades = "SELECT id, titulo, costo FROM DSI_salon_actividades WHERE estado = 1 ORDER BY fecha_creacion ASC";
-        $resActividades = $pdo->query($sqlActividades)->fetchAll();
- 
-        // 6. Resumen General
-        $stmtI = $pdo->query("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_pagos WHERE confirmado = 1");
-        $pagos = (float)$stmtI->fetch()['total'];
-        $stmtE = $pdo->query("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_ingresos_extra");
-        $extras = (float)$stmtE->fetch()['total'];
-        $stmtG = $pdo->query("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_gastos");
-        $gastos = (float)$stmtG->fetch()['total'];
-        $stmtF = $pdo->query("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_fondo_base");
-        $montoFondo = (float)($stmtF->fetch()['total'] ?? 0);
- 
-        echo json_encode([ 
-            'ok' => true, 
-            'deudores' => $resDeudores, 
-            'pagos' => $resPagos, 
-            'gastos' => $resGastos, 
+        // 5. Fondo Base del salón
+        $stmtFondo = $pdo->prepare("SELECT monto, motivo, fecha_apertura FROM DSI_salon_fondo_base WHERE grupo_id = ? ORDER BY fecha_apertura DESC");
+        $stmtFondo->execute([$grupoId]);
+        $resFondo = $stmtFondo->fetchAll();
+
+        // 5.5 Actividades activas del salón
+        $stmtAct = $pdo->prepare("SELECT id, titulo, costo FROM DSI_salon_actividades WHERE estado = 1 AND grupo_id = ? ORDER BY fecha_creacion ASC");
+        $stmtAct->execute([$grupoId]);
+        $resActividades = $stmtAct->fetchAll();
+
+        // 6. Resumen General del salón
+        $stmtI = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_pagos WHERE confirmado = 1 AND grupo_id = ?");
+        $stmtI->execute([$grupoId]);
+        $pagos = (float)$stmtI->fetchColumn();
+
+        $stmtE = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_ingresos_extra WHERE grupo_id = ?");
+        $stmtE->execute([$grupoId]);
+        $extras = (float)$stmtE->fetchColumn();
+
+        $stmtG = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_gastos WHERE grupo_id = ?");
+        $stmtG->execute([$grupoId]);
+        $gastos = (float)$stmtG->fetchColumn();
+
+        $stmtF = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_fondo_base WHERE grupo_id = ?");
+        $stmtF->execute([$grupoId]);
+        $montoFondo = (float)$stmtF->fetchColumn();
+
+        echo json_encode([
+            'ok' => true,
+            'deudores' => $resDeudores,
+            'pagos' => $resPagos,
+            'gastos' => $resGastos,
             'extras' => $resExtras,
             'asistencias' => $resAsistencias,
             'fondo_base' => $resFondo,
@@ -379,20 +403,26 @@ switch ($accion) {
                 'totalIngresos' => $pagos + $extras,
                 'totalGastos' => $gastos,
                 'fondoBase' => $montoFondo,
-                'fondoBaseMotivo' => !empty($resFondo) ? ($resFondo[count($resFondo)-1]['motivo'] ?? '') : '',
+                'fondoBaseMotivo' => !empty($resFondo) ? ($resFondo[count($resFondo) - 1]['motivo'] ?? '') : '',
                 'saldoCaja' => ($pagos + $extras + $montoFondo) - $gastos
             ]
         ]);
         break;
 
     case 'establecerFondoBase':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false, 'msj' => 'No autorizado']); exit;}
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
         $monto = (float)$data['monto'];
         $motivo = $data['motivo'];
-        
-        $stmt = $pdo->prepare("INSERT INTO DSI_salon_fondo_base (monto, motivo, fecha_apertura) VALUES (?, ?, NOW())");
-        if ($stmt->execute([$monto, $motivo])) {
-            // Webhook Sync
+
+        $stmt = $pdo->prepare("INSERT INTO DSI_salon_fondo_base (grupo_id, monto, motivo, fecha_apertura) VALUES (?, ?, ?, NOW())");
+        if ($stmt->execute([$grupoId, $monto, $motivo])) {
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Apertura Caja', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Fondo Base S/ $monto ($motivo)", $dispositivoGlobal]);
+
             sincronizarConGoogleSheets('APERTURA_CAJA', [
                 'monto' => $monto,
                 'motivo' => $motivo,
@@ -406,143 +436,147 @@ switch ($accion) {
         break;
 
     case 'vaciarFondoBase':
-        if ($adminRol !== 'SuperAdmin') { echo json_encode(['ok' => false, 'msj' => 'Solo SuperAdmin']); exit;}
-        $pdo->query("DELETE FROM DSI_salon_fondo_base");
-        
-        // Webhook Sync
+        if ($adminRol !== 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Solo SuperAdmin del salón']);
+            exit;
+        }
+        $stmtDel = $pdo->prepare("DELETE FROM DSI_salon_fondo_base WHERE grupo_id = ?");
+        $stmtDel->execute([$grupoId]);
+
+        $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Vaciar Fondo Base', 'Se vació el fondo base del salón', ?, NOW())");
+        $stmtAud->execute([$adminId, $grupoId, $dispositivoGlobal]);
+
         sincronizarConGoogleSheets('CAJA_RESET', [
             'fecha_reset' => date('Y-m-d H:i:s')
         ]);
-        
+
         echo json_encode(['ok' => true]);
         break;
 
     case 'editarFondoBase':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false, 'msj' => 'No autorizado']); exit;}
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
         $nuevoMonto = (float)$data['nuevoMonto'];
-        // Para simplificar, si editamos el fondo base, reseteamos y ponemos el nuevo monto total
-        $pdo->query("DELETE FROM DSI_salon_fondo_base");
-        $stmt = $pdo->prepare("INSERT INTO DSI_salon_fondo_base (monto, motivo, fecha_apertura) VALUES (?, 'Apertura Corregida', NOW())");
-        if ($stmt->execute([$nuevoMonto])) {
-            // Webhook Sync
+        $stmtDel = $pdo->prepare("DELETE FROM DSI_salon_fondo_base WHERE grupo_id = ?");
+        $stmtDel->execute([$grupoId]);
+
+        $stmt = $pdo->prepare("INSERT INTO DSI_salon_fondo_base (grupo_id, monto, motivo, fecha_apertura) VALUES (?, ?, 'Apertura Corregida', NOW())");
+        if ($stmt->execute([$grupoId, $nuevoMonto])) {
             sincronizarConGoogleSheets('APERTURA_CAJA', [
                 'monto' => $nuevoMonto,
                 'motivo' => 'Apertura Corregida (Edición)',
                 'fecha_apertura' => date('Y-m-d H:i:s')
             ]);
             echo json_encode(['ok' => true]);
-        } else { echo json_encode(['ok' => false]); }
+        } else {
+            echo json_encode(['ok' => false]);
+        }
         break;
+
     case 'obtenerDashboardAnalytics':
         $anio = $data['anio'] ?? date('Y');
         $mes = $data['mes'] ?? 'TODOS';
         $estadoFiltro = $data['estado'] ?? 'TODOS';
 
-        // 1. KPIs Filtrados
-        $sqlPagos = "SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_pagos WHERE confirmado = 1 AND YEAR(fecha_pago) = ?";
-        $paramsPagos = [$anio];
-        
         $mesesMap = [
             'Enero' => 1, 'Febrero' => 2, 'Marzo' => 3, 'Abril' => 4, 'Mayo' => 5, 'Junio' => 6,
             'Julio' => 7, 'Agosto' => 8, 'Septiembre' => 9, 'Octubre' => 10, 'Noviembre' => 11, 'Diciembre' => 12
         ];
-        
-        if ($mes !== 'TODOS') {
-            $mesNum = $mesesMap[$mes] ?? 0;
-            if ($mesNum > 0) {
-                $sqlPagos .= " AND MONTH(fecha_pago) = ?";
-                $paramsPagos[] = $mesNum;
-            }
+
+        // 1. KPIs Filtrados por grupo_id
+        $sqlPagos = "SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_pagos WHERE confirmado = 1 AND grupo_id = ? AND YEAR(fecha_pago) = ?";
+        $paramsPagos = [$grupoId, $anio];
+        if ($mes !== 'TODOS' && isset($mesesMap[$mes])) {
+            $sqlPagos .= " AND MONTH(fecha_pago) = ?";
+            $paramsPagos[] = $mesesMap[$mes];
         }
-        
         $stmtI = $pdo->prepare($sqlPagos);
         $stmtI->execute($paramsPagos);
-        $pagos = (float)$stmtI->fetch()['total'];
-        
-        $sqlExtra = "SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_ingresos_extra WHERE YEAR(fecha_ingreso) = ?";
-        $paramsExtra = [$anio];
-        if ($mes !== 'TODOS') {
-            $mesNum = $mesesMap[$mes] ?? 0;
-            if ($mesNum > 0) {
-                $sqlExtra .= " AND MONTH(fecha_ingreso) = ?";
-                $paramsExtra[] = $mesNum;
-            }
+        $pagos = (float)$stmtI->fetchColumn();
+
+        $sqlExtra = "SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_ingresos_extra WHERE grupo_id = ? AND YEAR(fecha_ingreso) = ?";
+        $paramsExtra = [$grupoId, $anio];
+        if ($mes !== 'TODOS' && isset($mesesMap[$mes])) {
+            $sqlExtra .= " AND MONTH(fecha_ingreso) = ?";
+            $paramsExtra[] = $mesesMap[$mes];
         }
         $stmtE = $pdo->prepare($sqlExtra);
         $stmtE->execute($paramsExtra);
-        $extras = (float)$stmtE->fetch()['total'];
+        $extras = (float)$stmtE->fetchColumn();
         $recaudadoTotal = $pagos + $extras;
 
-        $sqlGastos = "SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_gastos WHERE YEAR(fecha_gasto) = ?";
-        $paramsGastos = [$anio];
-        if ($mes !== 'TODOS') {
-            $mesNum = $mesesMap[$mes] ?? 0;
-            if ($mesNum > 0) {
-                $sqlGastos .= " AND MONTH(fecha_gasto) = ?";
-                $paramsGastos[] = $mesNum;
-            }
+        $sqlGastos = "SELECT COALESCE(SUM(monto), 0) as total FROM DSI_salon_gastos WHERE grupo_id = ? AND YEAR(fecha_gasto) = ?";
+        $paramsGastos = [$grupoId, $anio];
+        if ($mes !== 'TODOS' && isset($mesesMap[$mes])) {
+            $sqlGastos .= " AND MONTH(fecha_gasto) = ?";
+            $paramsGastos[] = $mesesMap[$mes];
         }
         $stmtG = $pdo->prepare($sqlGastos);
         $stmtG->execute($paramsGastos);
-        $gastos = (float)$stmtG->fetch()['total'];
+        $gastos = (float)$stmtG->fetchColumn();
 
-        // 2. Cálculo de Deuda y Meta (Optimizando subconsultas considerando exoneraciones)
-        $metaQuery = "
-            SELECT SUM(costo_usuario) FROM (
+        // 2. Meta del salón considerando exoneraciones
+        $stmtMeta = $pdo->prepare("
+            SELECT COALESCE(SUM(costo_usuario), 0) FROM (
                 SELECT 
                     (SELECT COALESCE(SUM(act.costo), 0) FROM DSI_salon_actividades act 
-                     WHERE act.estado = 1 
+                     WHERE act.estado = 1 AND act.grupo_id = ?
                      AND NOT EXISTS (
                          SELECT 1 FROM DSI_salon_exoneraciones ex 
-                         WHERE ex.usuario_id = u.id AND ex.actividad_id = act.id
+                         WHERE ex.usuario_id = ug.usuario_id AND ex.actividad_id = act.id AND ex.grupo_id = ?
                      )) as costo_usuario
-                FROM DSI_salon_usuarios u
-                WHERE u.rol IN ('Alumno', 'Admin') AND u.estado = 1 AND u.id != 1
+                FROM DSI_usuario_grupos ug
+                WHERE ug.grupo_id = ? AND ug.estado = 1
             ) t
-        ";
-        $metaTotal = (float)$pdo->query($metaQuery)->fetchColumn();
+        ");
+        $stmtMeta->execute([$grupoId, $grupoId, $grupoId]);
+        $metaTotal = (float)$stmtMeta->fetchColumn();
 
-        $deudaPendiente = max(0, $metaTotal - $pagos);
-        $progresoMeta = $metaTotal > 0 ? ($pagos / $metaTotal) : 0;
+        $deudaPendiente = max(0.0, $metaTotal - $pagos);
+        $progresoMeta = $metaTotal > 0 ? ($pagos / $metaTotal) : 0.0;
 
-        // 3. Tendencias Mensuales (Flujo de Caja para el Gráfico de Líneas)
+        // 3. Tendencias Mensuales del salón
         $tendenciasIngresos = array_fill(0, 12, 0);
         $tendenciasGastos = array_fill(0, 12, 0);
 
-        $sqlTing = "SELECT MONTH(fecha_pago) as mes, SUM(monto) as total FROM DSI_salon_pagos WHERE confirmado = 1 AND YEAR(fecha_pago) = ? GROUP BY MONTH(fecha_pago)";
-        $stmtTing = $pdo->prepare($sqlTing);
-        $stmtTing->execute([$anio]);
+        $stmtTing = $pdo->prepare("SELECT MONTH(fecha_pago) as mes, SUM(monto) as total FROM DSI_salon_pagos WHERE confirmado = 1 AND grupo_id = ? AND YEAR(fecha_pago) = ? GROUP BY MONTH(fecha_pago)");
+        $stmtTing->execute([$grupoId, $anio]);
         foreach ($stmtTing->fetchAll() as $r) { $tendenciasIngresos[(int)$r['mes'] - 1] = (float)$r['total']; }
 
-        $sqlTgas = "SELECT MONTH(fecha_gasto) as mes, SUM(monto) as total FROM DSI_salon_gastos WHERE YEAR(fecha_gasto) = ? GROUP BY MONTH(fecha_gasto)";
-        $stmtTgas = $pdo->prepare($sqlTgas);
-        $stmtTgas->execute([$anio]);
+        $stmtTgas = $pdo->prepare("SELECT MONTH(fecha_gasto) as mes, SUM(monto) as total FROM DSI_salon_gastos WHERE grupo_id = ? AND YEAR(fecha_gasto) = ? GROUP BY MONTH(fecha_gasto)");
+        $stmtTgas->execute([$grupoId, $anio]);
         foreach ($stmtTgas->fetchAll() as $r) { $tendenciasGastos[(int)$r['mes'] - 1] = (float)$r['total']; }
 
-        // 4. Usuarios Detallados para la Tabla (Filtrados por Estado si aplica)
-        $sqlUsuarios = "
+        // 4. Miembros del salón
+        $stmtU = $pdo->prepare("
             SELECT 
                 u.id, 
                 u.nombre, 
                 u.foto_url,
                 u.celular,
+                ug.tipo_integrante,
+                ug.nombre_alumno,
                 ((SELECT COALESCE(SUM(act.costo), 0) FROM DSI_salon_actividades act 
-                  WHERE act.estado = 1 
+                  WHERE act.estado = 1 AND act.grupo_id = ?
                   AND NOT EXISTS (
                       SELECT 1 FROM DSI_salon_exoneraciones ex 
-                      WHERE ex.usuario_id = u.id AND ex.actividad_id = act.id
+                      WHERE ex.usuario_id = u.id AND ex.actividad_id = act.id AND ex.grupo_id = ?
                   )) + 
-                 (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND estado = 'falto')) as total_a_pagar,
-                (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND confirmado = 1 AND YEAR(fecha_pago) = ?) as total_pagado,
-                (SELECT COUNT(1) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND estado = 'falto') as faltas
-            FROM DSI_salon_usuarios u
-            WHERE u.rol IN ('Alumno', 'Admin') AND u.id != 1 AND u.estado = 1
+                 (SELECT COALESCE(SUM(monto_multa), 0) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND grupo_id = ? AND estado = 'falto')) as total_a_pagar,
+                (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE usuario_id = u.id AND grupo_id = ? AND confirmado = 1 AND YEAR(fecha_pago) = ?) as total_pagado,
+                (SELECT COUNT(1) FROM DSI_salon_asistencias WHERE usuario_id = u.id AND grupo_id = ? AND estado = 'falto') as faltas
+            FROM DSI_usuario_grupos ug
+            JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+            WHERE ug.grupo_id = ? AND ug.estado = 1
             ORDER BY u.nombre ASC
-        ";
-        $stmtU = $pdo->prepare($sqlUsuarios);
-        $stmtU->execute([$anio]);
+        ");
+        $stmtU->execute([$grupoId, $grupoId, $grupoId, $grupoId, $anio, $grupoId, $grupoId]);
         $resUsuarios = $stmtU->fetchAll();
-        
+
         $usuariosFormateados = [];
         foreach ($resUsuarios as $u) {
             $deuda = (float)$u['total_a_pagar'] - (float)$u['total_pagado'];
@@ -551,43 +585,41 @@ switch ($accion) {
             if ($deuda > 0) {
                 $estado = $faltas >= 3 ? 'CRÍTICO' : 'MOROSO';
             }
-            
-            // Aplicar filtro de estado si no es TODOS
             if ($estadoFiltro !== 'TODOS' && $estadoFiltro !== $estado) {
                 continue;
             }
-            
             $usuariosFormateados[] = [
                 'id' => $u['id'],
                 'nombre' => $u['nombre'],
                 'foto_url' => $u['foto_url'],
                 'celular' => $u['celular'],
-                'deuda' => max(0, $deuda),
+                'tipo_integrante' => $u['tipo_integrante'],
+                'nombre_alumno' => $u['nombre_alumno'],
+                'deuda' => max(0.0, $deuda),
                 'faltas' => $faltas,
                 'estado' => $estado
             ];
         }
 
-        // 5. Alertas Cruzadas Inteligentes
+        // 5. Alertas del salón
         $alertas = [];
-        
-        // Alerta: Actividades con baja recaudación (< 50%)
-        $sqlActAlert = "
+        $stmtAct = $pdo->prepare("
             SELECT 
                 a.titulo, 
                 a.costo * (
-                    SELECT COUNT(1) FROM DSI_salon_usuarios u 
-                    WHERE u.rol IN ('Alumno', 'Admin') AND u.estado = 1 AND u.id != 1
+                    SELECT COUNT(1) FROM DSI_usuario_grupos ug 
+                    WHERE ug.grupo_id = ? AND ug.estado = 1
                     AND NOT EXISTS (
                         SELECT 1 FROM DSI_salon_exoneraciones ex 
-                        WHERE ex.usuario_id = u.id AND ex.actividad_id = a.id
+                        WHERE ex.usuario_id = ug.usuario_id AND ex.actividad_id = a.id AND ex.grupo_id = ?
                     )
                 ) as meta,
-                (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE actividad_id = a.id AND confirmado = 1) as rec
-            FROM DSI_salon_actividades a WHERE a.estado = 1
-        ";
-        $stmtAct = $pdo->query($sqlActAlert);
-        
+                (SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE actividad_id = a.id AND grupo_id = ? AND confirmado = 1) as rec
+            FROM DSI_salon_actividades a
+            WHERE a.estado = 1 AND a.grupo_id = ?
+        ");
+        $stmtAct->execute([$grupoId, $grupoId, $grupoId, $grupoId]);
+
         foreach ($stmtAct->fetchAll() as $ac) {
             $metaA = (float)$ac['meta'];
             $recA = (float)$ac['rec'];
@@ -611,7 +643,6 @@ switch ($accion) {
             }
         }
 
-        // Alerta: Usuarios Críticos (Muchos ya están en el array de usuarios, pero aquí los resaltamos)
         $criticosCount = 0;
         foreach ($usuariosFormateados as $uf) {
             if ($uf['estado'] === 'CRÍTICO') $criticosCount++;
@@ -620,32 +651,41 @@ switch ($accion) {
             $alertas[] = [
                 'tipo' => 'USUARIO',
                 'titulo' => 'Atención Urgente',
-                'msj' => "Hay $criticosCount usuarios con deuda y más de 3 faltas acumuladas.",
+                'msj' => "Hay $criticosCount integrantes con deuda y más de 3 faltas acumuladas.",
                 'nivel' => 'danger'
             ];
         }
 
-        // Alerta: Balance de Caja Global vs Balance del Periodo
-        // 1. Calculamos el saldo real absoluto de la caja (histórico completo)
-        $globalPagos = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE confirmado = 1")->fetchColumn();
-        $globalExtras = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_ingresos_extra")->fetchColumn();
-        $globalGastos = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_gastos")->fetchColumn();
-        $fondoBaseTotal = (float)$pdo->query("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_fondo_base")->fetchColumn();
-        
+        // Balance histórico real del salón
+        $stmtGP = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_pagos WHERE confirmado = 1 AND grupo_id = ?");
+        $stmtGP->execute([$grupoId]);
+        $globalPagos = (float)$stmtGP->fetchColumn();
+
+        $stmtGE = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_ingresos_extra WHERE grupo_id = ?");
+        $stmtGE->execute([$grupoId]);
+        $globalExtras = (float)$stmtGE->fetchColumn();
+
+        $stmtGG = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_gastos WHERE grupo_id = ?");
+        $stmtGG->execute([$grupoId]);
+        $globalGastos = (float)$stmtGG->fetchColumn();
+
+        $stmtGF = $pdo->prepare("SELECT COALESCE(SUM(monto), 0) FROM DSI_salon_fondo_base WHERE grupo_id = ?");
+        $stmtGF->execute([$grupoId]);
+        $fondoBaseTotal = (float)$stmtGF->fetchColumn();
+
         $saldoRealGlobal = ($globalPagos + $globalExtras + $fondoBaseTotal) - $globalGastos;
-        
         if ($saldoRealGlobal < 0) {
             $alertas[] = [
                 'tipo' => 'CAJA',
                 'titulo' => 'Déficit Crítico',
-                'msj' => "¡Alerta! La caja general está en negativo. Los gastos históricos superan todo el dinero ingresado.",
+                'msj' => "¡Alerta! La caja del salón está en negativo. Los gastos superan el dinero ingresado.",
                 'nivel' => 'danger'
             ];
         } else if ($gastos > $recaudadoTotal && $recaudadoTotal > 0) {
             $alertas[] = [
                 'tipo' => 'CAJA',
                 'titulo' => 'Gasto Elevado (Periodo)',
-                'msj' => "En este mes seleccionado, los gastos superaron a los ingresos (se usó dinero de reserva).",
+                'msj' => "En este periodo, los gastos superaron a los ingresos (se usó dinero de reserva).",
                 'nivel' => 'warning'
             ];
         }

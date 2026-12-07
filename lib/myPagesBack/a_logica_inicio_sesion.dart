@@ -205,6 +205,7 @@ class ControladorAuth extends ChangeNotifier {
 
       // 2. Fase Servidor SQL (AquÃ­ ocurre el riesgo de fantasmas)
       final errorInsertSQL = await _repoUsuarios.insertarUsuarioEnBD(
+        uid: credential.user!.uid,
         nombre: nombreFormateado, email: email, celular: celular, 
         direccion: direccion, edad: edad, sexo: sexo
       );

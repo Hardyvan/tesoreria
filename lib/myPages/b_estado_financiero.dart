@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../myPagesBack/b_logica_estado_financiero.dart';
 import '../../myPagesBack/a_logica_inicio_sesion.dart';
+import '../../myPagesBack/controlador_grupo.dart';
 import '../../myPagesTema/a_tema.dart';
 import '../myPagesTema/b_ui_kit.dart';
 import '../myPagesTema/e_termometro.dart';
@@ -114,7 +115,7 @@ class _ListaDeudoresState extends State<ListaDeudores> {
   @override
   Widget build(BuildContext context) {
     final finanzas = context.watch<ControladorFinanzas>();
-    final esAdmin = context.read<ControladorAuth>().esAdmin;
+    final esAdmin = context.watch<ControladorGrupo>().esAdminActual;
     final proveedorTema = context.watch<ProveedorTema>();
 
     final bool esModoOscuro = proveedorTema.modoTema == ThemeMode.dark ||
@@ -374,21 +375,50 @@ class _ListaDeudoresState extends State<ListaDeudores> {
                         child: InkWell(
                           customBorder: const CircleBorder(),
                           onTap: () async {
-                            final telefono = alumno['celular']?.toString() ?? '';
-                            if (telefono.isEmpty || telefono.length < 9) {
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('El alumno no tiene un número válido registrado.')));
+                            final telefonoRaw = (alumno['celular']?.toString() ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+                            if (telefonoRaw.length < 9) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('El integrante no tiene un número válido registrado.')),
+                              );
                               return;
                             }
-                            final numero = telefono.startsWith('51') ? telefono : '51$telefono';
-                            final mensaje = 'Hola ${alumno['nombre']}, te escribe la tesorería del salón. Recuerda que tienes un saldo pendiente de ${montoDeuda.toSoles()}. Por favor, regulariza tu pago lo antes posible.';
-                            final uri = Uri.parse('whatsapp://send?phone=$numero&text=${Uri.encodeComponent(mensaje)}');
-    
-                            // MEJORA: Se añade LaunchMode para evitar fallos de apertura en Android 11+ o iOS
-                            if (await canLaunchUrl(uri)) {
-                              await launchUrl(uri, mode: LaunchMode.externalApplication);
-                            } else {
+                            final numero = telefonoRaw.length == 9 ? '51$telefonoRaw' : telefonoRaw;
+                            final grupoActual = context.read<ControladorGrupo>().grupoActual;
+                            final nombreSalon = grupoActual?.nombre ?? 'nuestro salón';
+                            final nombreAlu = alumno['nombre_alumno']?.toString() ?? '';
+                            final refAlumno = nombreAlu.isNotEmpty ? ' (apoderado de $nombreAlu)' : '';
+
+                            String detalleActividad = '';
+                            if (_actividadSeleccionadaId != null) {
+                              final metaSel = finanzas.metasActividades.where((m) => m['id'] == _actividadSeleccionadaId);
+                              if (metaSel.isNotEmpty) {
+                                detalleActividad = ' correspondiente a "${metaSel.first['titulo']}"';
+                              }
+                            }
+
+                            final tieneQr = (grupoActual?.qrYapeUrl?.isNotEmpty == true) ||
+                                (grupoActual?.qrPlinUrl?.isNotEmpty == true);
+                            final notaPago = tieneQr
+                                ? ' Puedes pagar fácilmente escaneando el QR de Yape/Plin desde la app.'
+                                : '';
+
+                            final mensaje = 'Hola ${alumno['nombre']}$refAlumno, te saluda la tesorería de "$nombreSalon". '
+                                'Te recordamos amablemente que tienes un saldo pendiente de ${montoDeuda.toSoles()}$detalleActividad.$notaPago '
+                                '¡Muchas gracias por tu apoyo!';
+
+                            final uri = Uri.parse('https://wa.me/$numero?text=${Uri.encodeComponent(mensaje)}');
+                            try {
+                              if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('No se pudo abrir WhatsApp.')),
+                                );
+                              }
+                            } catch (_) {
                               if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir WhatsApp.')));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('No se pudo abrir WhatsApp.')),
+                              );
                             }
                           },
                           child: const Padding(
@@ -737,7 +767,7 @@ class _RegistroPagosState extends State<RegistroPagos> {
                     isExpanded: true,
                     borderRadius: BorderRadius.circular(16),
                     initialValue: _selectedUsuarioId,
-                    items: usuarios.where((u) => u.rol != 'SuperAdmin').map((Usuario user) {
+                    items: usuarios.map((Usuario user) {
                       return DropdownMenuItem<int>(
                         value: user.id,
                         child: Row(
@@ -1031,8 +1061,7 @@ class _EditarPagoState extends State<EditarPago> {
     String tipoMov = widget.pago['tipo'] ?? 'I';
     String etiqTipo = tipoMov == 'I' ? 'Pago' : (tipoMov == 'E' ? 'Gasto' : 'Ingreso Extra');
 
-    final auth = Provider.of<ControladorAuth>(context, listen: false);
-    final esSuperAdmin = auth.usuarioActual?.rol == 'SuperAdmin';
+    final esSuperAdmin = Provider.of<ControladorGrupo>(context, listen: false).esSuperAdminActual;
     
     // Regla de seguridad de 5 minutos
     final DateTime? fechaCreacion = widget.pago['fecha'] as DateTime?;

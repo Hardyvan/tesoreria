@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // =============================================================================
-// 1. THEME EXTENSION (PALETA DE ESTADOS CORPORATIVOS INSOFT)
+// 1. THEME EXTENSION (SEMÁNTICA FINANCIERA ESTRICTA - REGLA 60-30-10)
+//    Los colores semánticos se reservan exclusivamente para dinero y estados.
 // =============================================================================
 @immutable
 class InsoftColors extends ThemeExtension<InsoftColors> {
@@ -21,7 +22,13 @@ class InsoftColors extends ThemeExtension<InsoftColors> {
   });
 
   @override
-  InsoftColors copyWith({Color? estadoPendiente, Color? estadoPagado, Color? estadoDeudor, Color? kanbanHaciendo, Color? kanbanHecho}) {
+  InsoftColors copyWith({
+    Color? estadoPendiente,
+    Color? estadoPagado,
+    Color? estadoDeudor,
+    Color? kanbanHaciendo,
+    Color? kanbanHecho,
+  }) {
     return InsoftColors(
       estadoPendiente: estadoPendiente ?? this.estadoPendiente,
       estadoPagado: estadoPagado ?? this.estadoPagado,
@@ -43,37 +50,49 @@ class InsoftColors extends ThemeExtension<InsoftColors> {
     );
   }
 
+  // Semántica Fintech limpia (Tailwind Emerald / Amber / Rose-Red)
   static const light = InsoftColors(
-    estadoPendiente: Color(0xFFFF9900),
-    estadoPagado:    Color(0xFF2E7D32),
-    estadoDeudor:    Color(0xFFC62828),
-    kanbanHaciendo:  Color(0xFF1565C0),
-    kanbanHecho:     Color(0xFF6A1B9A),
+    estadoPendiente: Color(0xFFD97706), // Amber 600
+    estadoPagado:    Color(0xFF059669), // Emerald 600
+    estadoDeudor:    Color(0xFFDC2626), // Red 600
+    kanbanHaciendo:  Color(0xFF2563EB), // Blue 600
+    kanbanHecho:     Color(0xFF4F46E5), // Indigo 600
   );
 
   static const dark = InsoftColors(
-    estadoPendiente: Color(0xFFFFB74D),
-    estadoPagado:    Color(0xFF66BB6A),
-    estadoDeudor:    Color(0xFFEF5350),
-    kanbanHaciendo:  Color(0xFF42A5F5),
-    kanbanHecho:     Color(0xFFAB47BC),
+    estadoPendiente: Color(0xFFFBBF24), // Amber 400
+    estadoPagado:    Color(0xFF34D399), // Emerald 400
+    estadoDeudor:    Color(0xFFF87171), // Red 400
+    kanbanHaciendo:  Color(0xFF60A5FA), // Blue 400
+    kanbanHecho:     Color(0xFF818CF8), // Indigo 400
   );
 }
 
 // =============================================================================
-// 2. PALETA BASE Y CONSTANTES
+// 2. TOKENS DE SUPERFICIE 60% NEUTRO (ESTILO STRIPE / LINEAR / APPLE)
 // =============================================================================
 class AppTokens {
   static const double paddingEstandar = 20.0;
-  static const Color darkBg = Color(0xFF0F172A); // Un poco más profundo/elegante
-  static const Color lightBg = Color(0xFFF8FAFC); // Gris muy limpio
+
+  // 60% Neutro Dominante
+  static const Color lightBg = Color(0xFFF7F8FA);       // Alabastro frío limpio
+  static const Color lightSurface = Color(0xFFFFFFFF);  // Tarjeta pura blanca
+  static const Color lightBorder = Color(0xFFE5E7EB);   // Borde 1px arquitectónico
+  static const Color lightInk = Color(0xFF0F172A);      // Slate 900
+  static const Color lightMuted = Color(0xFF64748B);    // Slate 500
+
+  static const Color darkBg = Color(0xFF0B1120);        // Midnight profundo
+  static const Color darkSurface = Color(0xFF111827);   // Gray 900
+  static const Color darkBorder = Color(0xFF1F2937);    // Gray 800
+  static const Color darkInk = Color(0xFFF8FAFC);       // Slate 50
+  static const Color darkMuted = Color(0xFF94A3B8);     // Slate 400
 
   static final List<BoxShadow> sombraSuave = [
     BoxShadow(
-      color: Colors.black.withValues(alpha: 0.04), // Sombra más sutil
-      blurRadius: 24,
-      offset: const Offset(0, 8),
-      spreadRadius: -4,
+      color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+      blurRadius: 16,
+      offset: const Offset(0, 4),
+      spreadRadius: -2,
     ),
   ];
 }
@@ -87,31 +106,31 @@ class DimensionesApp {
 enum AppThemeColor { azul, bosque, morado }
 
 class ColoresApp {
-  static const Color error = Color(0xFFD32F2F);
-  static const Color exito = Color(0xFF2E7D32);
-  static const Color textoSecundarioClaro = Color(0xFF78909C);
-  static const Color textoPrimarioOscuro = Color(0xFF000000);
+  static const Color error = Color(0xFFDC2626);
+  static const Color exito = Color(0xFF059669);
+  static const Color textoSecundarioClaro = AppTokens.lightMuted;
+  static const Color textoPrimarioOscuro = AppTokens.lightInk;
   static const Color secundario = AppPalettes.defaultSecondary;
-  static const Color estadoPendiente = Color(0xFFF57C00);
+  static const Color estadoPendiente = Color(0xFFD97706);
 
-  static const Color superficieClara = Color(0xFFFFFFFF);
-  static const Color superficieOscura = Color(0xFF1E293B); // Slate 800 (Tailwind)
-  static const Color textoOscuro = Color(0xFFF8FAFC);
+  static const Color superficieClara = AppTokens.lightSurface;
+  static const Color superficieOscura = AppTokens.darkSurface;
+  static const Color textoOscuro = AppTokens.darkInk;
 
   static final List<BoxShadow> sombraSuave = AppTokens.sombraSuave;
 }
 
 // =============================================================================
-// 3. CONFIGURACIÓN DINÁMICA DE TEMA Y ESTILOS
+// 3. PALETAS EJECUTIVAS 60-30-10 (4 TEMAS CURADOS NIVEL SILICON VALLEY)
 // =============================================================================
 enum AppStyle { standard, modern, elegant, tech }
 
 class ThemeConfig {
   final Brightness brightness;
-  final Color primary;
-  final Color secondary;
-  final Color background;
-  final Color surface;
+  final Color primary;    // 30% Color de Marca Estructural
+  final Color secondary;  // 10% Color de Acento para Acciones (CTA)
+  final Color background; // 60% Neutro Dominante
+  final Color surface;    // Superficie limpia de tarjetas
   final Color onBackground;
   final AppStyle style;
 
@@ -129,223 +148,157 @@ class ThemeConfig {
 }
 
 class AppPalettes {
-  // 1. GENERADOR DE MATERIAL COLOR
+  // Generador MaterialColor corregido para Flutter 3.27+ (canales 0.0..1.0 -> 0..255)
   static MaterialColor _createMaterialColor(Color color) {
-    List<double> strengths = <double>[.05];
-    Map<int, Color> swatch = {};
-    final int r = color.r.toInt(), g = color.g.toInt(), b = color.b.toInt();
+    final List<double> strengths = <double>[.05];
+    final Map<int, Color> swatch = {};
+    final int r = (color.r * 255.0).round() & 0xff;
+    final int g = (color.g * 255.0).round() & 0xff;
+    final int b = (color.b * 255.0).round() & 0xff;
 
     for (int i = 1; i < 10; i++) {
       strengths.add(0.1 * i);
     }
-    for (var strength in strengths) {
+    for (final strength in strengths) {
       final double ds = 0.5 - strength;
       swatch[(strength * 1000).round()] = Color.fromRGBO(
-        r + ((ds < 0 ? r : (255 - r)) * ds).round(),
-        g + ((ds < 0 ? g : (255 - g)) * ds).round(),
-        b + ((ds < 0 ? b : (255 - b)) * ds).round(),
+        (r + ((ds < 0 ? r : (255 - r)) * ds)).round().clamp(0, 255),
+        (g + ((ds < 0 ? g : (255 - g)) * ds)).round().clamp(0, 255),
+        (b + ((ds < 0 ? b : (255 - b)) * ds)).round().clamp(0, 255),
         1,
       );
     }
     return MaterialColor(color.toARGB32(), swatch);
   }
 
-  // 2. COLORES PERSONALIZADOS PREMIUM (10 Duotonos Vibrantes de Alto Impacto)
-  static final MaterialColor insoftBlue = _createMaterialColor(const Color(0xFF003162));      // 1. 🌌 Azul Eclipse Corporativo
-  static final MaterialColor verdeBosque = _createMaterialColor(const Color(0xFF1B4D3E));     // 2. 🌲 Verde Bosque Místico
-  static final MaterialColor moradoCosmico = _createMaterialColor(const Color(0xFF3F2B96));   // 3. 🔮 Morado Amatista Cósmico
-  static final MaterialColor naranjaCobre = _createMaterialColor(const Color(0xFFD35400));    // 4. 🍊 Naranja Cobre Terracota
-  static final MaterialColor rojoRubi = _createMaterialColor(const Color(0xFF8D0801));        // 5. 🍷 Rojo Rubí Imperial
-  static final MaterialColor carbonTech = _createMaterialColor(const Color(0xFF212529));      // 6. 🖤 Negro Carbón Industrial
-  static final MaterialColor bronceLatte = _createMaterialColor(const Color(0xFF7E6B5A));     // 7. 🍂 Bronce Latte Escandinavo
-  static final MaterialColor cerezoSakura = _createMaterialColor(const Color(0xFFD81B60));    // 8. 🌸 Cerezo Sakura Japonés
-  static final MaterialColor azulOceano = _createMaterialColor(const Color(0xFF006064));      // 9. 🌊 Azul Océano Profundo
-  static final MaterialColor trigoDorado = _createMaterialColor(const Color(0xFFE65100));     // 10. 🌾 Trigo Dorado Atardecer
+  // 4 PALETAS EJECUTIVAS FINTECH (30% Marca + 10% Acento Armónico)
+  static final MaterialColor azulFintech = _createMaterialColor(const Color(0xFF1E3A8A));      // 1. Azul Fintech (Confianza Bancaria)
+  static final MaterialColor esmeraldaFintech = _createMaterialColor(const Color(0xFF0F766E)); // 2. Esmeralda Confianza (Wise / EdTech)
+  static final MaterialColor grafitoEjecutivo = _createMaterialColor(const Color(0xFF18181B)); // 3. Grafito Ejecutivo (Linear / Apple)
+  static final MaterialColor indigoEscolar = _createMaterialColor(const Color(0xFF3730A3));    // 4. Índigo Escolar (Modern SaaS)
 
-  static const Color defaultPrimary = Color(0xFF003162); // Por defecto: Azul Insoft Corporativo para evitar transiciones feas al cargar
-  static const Color defaultSecondary = Color(0xFFFD9703); // Por defecto: Ámbar Insoft
+  // Aliases de compatibilidad
+  static final MaterialColor insoftBlue = azulFintech;
+  static final MaterialColor verdeBosque = esmeraldaFintech;
+  static final MaterialColor moradoCosmico = indigoEscolar;
+  static final MaterialColor carbonTech = grafitoEjecutivo;
 
-  // 3. LISTA OFICIAL DE LOS 10 COLORES CORPORATIVOS DISPONIBLES
+  static const Color defaultPrimary = Color(0xFF1E3A8A);   // 30% Azul Fintech
+  static const Color defaultSecondary = Color(0xFF2563EB); // 10% Acento Azul Eléctrico Limpio
+
+  // Lista oficial curada (4 paletas ejecutivas sin ruido neón)
   static final List<Color> coloresDisponibles = [
-    insoftBlue,         // 1. Azul Eclipse Corporativo
-    verdeBosque,        // 2. Verde Bosque Místico
-    moradoCosmico,      // 3. Morado Amatista Cósmico
-    naranjaCobre,       // 4. Naranja Cobre Terracota
-    rojoRubi,           // 5. Rojo Rubí Imperial
-    carbonTech,         // 6. Negro Carbón Industrial
-    bronceLatte,        // 7. Bronce Latte Escandinavo
-    cerezoSakura,       // 8. Cerezo Sakura Japonés
-    azulOceano,         // 9. Azul Océano Profundo
-    trigoDorado,        // 10. Trigo Dorado Atardecer
+    azulFintech,
+    esmeraldaFintech,
+    grafitoEjecutivo,
+    indigoEscolar,
   ];
 
-  // ===========================================================================
-  // ✨ MÉTODO "DUOTONO VIBRANTE": COLORES COMPAÑEROS DE ALTO CONTRASTE PREMIUM
-  // ===========================================================================
+  // Acento del 10% armónico y de alto contraste WCAG AA
   static Color obtenerColorSecundario(Color colorPrimario) {
     final int value = colorPrimario.toARGB32();
-
-    // 1. 🌌 Azul Eclipse Corporativo (#003162) -> Compañero: Ámbar Insoft Vibrante (#FD9703) (El dúo perfecto de la marca)
-    if (value == insoftBlue.toARGB32()) return const Color(0xFFFD9703);
-
-    // 2. 🌲 Verde Bosque Místico (#1B4D3E) -> Compañero: Menta Neón Eléctrica (#00E676) (Contraste verde ultra-moderno)
-    if (value == verdeBosque.toARGB32()) return const Color(0xFF00E676);
-
-    // 3. 🔮 Morado Amatista Cósmico (#3F2B96) -> Compañero: Rosa Orquídea Neón (#EC53B5) (Aspecto Cyberpunk futurista)
-    if (value == moradoCosmico.toARGB32()) return const Color(0xFFEC53B5);
-
-    // 4. 🍊 Naranja Cobre Terracota (#D35400) -> Compañero: Azul Hielo Glaciar (#85C1E9) (Equilibrio térmico bellísimo)
-    if (value == naranjaCobre.toARGB32()) return const Color(0xFF85C1E9);
-
-    // 5. 🍷 Rojo Rubí Imperial (#8D0801) -> Compañero: Océano Turquesa Eléctrico (#00B4D8) (Aspecto pasional de alto contraste)
-    if (value == rojoRubi.toARGB32()) return const Color(0xFF00B4D8);
-
-    // 6. 🖤 Negro Carbón Industrial (#212529) -> Compañero: Naranja Mandarina Eléctrico (#FFFF8C00) (Estilo minimalista oscuro premium)
-    if (value == carbonTech.toARGB32()) return const Color(0xFFFF8C00);
-
-    // 7. 🍂 Bronce Latte Escandinavo (#7E6B5A) -> Compañero: Oro Champagne Calma (#E8C547) (Elegancia minimalista y relajante)
-    if (value == bronceLatte.toARGB32()) return const Color(0xFFE8C547);
-
-    // 8. 🌸 Cerezo Sakura Japonés (#D81B60) -> Compañero: Menta Turquesa (#26A69A)
-    if (value == cerezoSakura.toARGB32()) return const Color(0xFF26A69A);
-
-    // 9. 🌊 Azul Océano Profundo (#006064) -> Compañero: Coral Naranja (#FF7043)
-    if (value == azulOceano.toARGB32()) return const Color(0xFFFF7043);
-
-    // 10. 🌾 Trigo Dorado Atardecer (#E65100) -> Compañero: Midnight Indigo (#1A237E)
-    if (value == trigoDorado.toARGB32()) return const Color(0xFF1A237E);
-
-    // Fallback por defecto si no coincide ninguno (Azul Insoft -> Ámbar)
-    return const Color(0xFFFD9703);
+    if (value == azulFintech.toARGB32()) return const Color(0xFF2563EB);      // Blue 600
+    if (value == esmeraldaFintech.toARGB32()) return const Color(0xFF10B981); // Emerald 500
+    if (value == grafitoEjecutivo.toARGB32()) return const Color(0xFF3B82F6); // Blue 500
+    if (value == indigoEscolar.toARGB32()) return const Color(0xFF6366F1);    // Indigo 500
+    return defaultSecondary;
   }
 
-  // ===========================================================================
-  // ✨ TERCER COLOR DE ENFOQUE (ACENTO VIVO ADICIONAL)
-  // ===========================================================================
+  // Color auxiliar suave para fondos animados / gráficos
   static Color obtenerColorTerciario(Color colorPrimario) {
     final int value = colorPrimario.toARGB32();
-
-    if (value == insoftBlue.toARGB32()) return const Color(0xFFFF4081);       // Fucsia brillante
-    if (value == verdeBosque.toARGB32()) return const Color(0xFFE9C46A);      // Oro Cálido
-    if (value == moradoCosmico.toARGB32()) return const Color(0xFF00E5FF);    // Celeste Neón
-    if (value == naranjaCobre.toARGB32()) return const Color(0xFF27AE60);     // Esmeralda
-    if (value == rojoRubi.toARGB32()) return const Color(0xFFE9C46A);         // Oro Imperial
-    if (value == carbonTech.toARGB32()) return const Color(0xFF00B4D8);       // Cian Eléctrico
-    if (value == bronceLatte.toARGB32()) return const Color(0xFFD81B60);      // Rosado Cereza
-    if (value == cerezoSakura.toARGB32()) return const Color(0xFFFFB300);     // Miel Dulce
-    if (value == azulOceano.toARGB32()) return const Color(0xFF9CCC65);       // Verde Lima
-    if (value == trigoDorado.toARGB32()) return const Color(0xFF43A047);      // Verde Hoja
-
-    return const Color(0xFFFF4081); // Fallback
+    if (value == azulFintech.toARGB32()) return const Color(0xFF38BDF8);      // Sky 400
+    if (value == esmeraldaFintech.toARGB32()) return const Color(0xFF34D399); // Emerald 400
+    if (value == grafitoEjecutivo.toARGB32()) return const Color(0xFF6366F1); // Indigo 500
+    if (value == indigoEscolar.toARGB32()) return const Color(0xFF818CF8);    // Indigo 400
+    return const Color(0xFF38BDF8);
   }
 
-  // ===========================================================================
-  // ✨ FONDOS CÁLIDOS PERSONALIZADOS (Evitan pantallas frías / blancas genéricas)
-  // ===========================================================================
-  static Color obtenerFondoCalido(Color colorPrimario) {
-    final int value = colorPrimario.toARGB32();
-
-    if (value == insoftBlue.toARGB32()) return const Color(0xFFFAF9F5);       // Blanco Alabastro eclipse
-    if (value == verdeBosque.toARGB32()) return const Color(0xFFF4F6F4);      // Salvia místico suave
-    if (value == moradoCosmico.toARGB32()) return const Color(0xFFF9F5FB);    // Bruma orquídea cálida
-    if (value == naranjaCobre.toARGB32()) return const Color(0xFFFAF5F0);     // Arena cobriza cálida
-    if (value == rojoRubi.toARGB32()) return const Color(0xFFFAF4F4);         // Rosa rubí cálida
-    if (value == carbonTech.toARGB32()) return const Color(0xFFF6F6F6);       // Platino cálido industrial
-    if (value == bronceLatte.toARGB32()) return const Color(0xFFF7F5F2);      // Cashmere Latte cálido
-    if (value == cerezoSakura.toARGB32()) return const Color(0xFFFCF5F7);     // Crema de cerezo
-    if (value == azulOceano.toARGB32()) return const Color(0xFFF2F7F7);       // Sal marina / menta clara
-    if (value == trigoDorado.toARGB32()) return const Color(0xFFFDF8F2);      // Trigo dorado cálido
-
-    return const Color(0xFFFAF9F5); // Fallback
-  }
-
-  // ===========================================================================
-  // ✨ SURFACE TINTING: FONDOS OSCUROS DINÁMICOS
-  // ===========================================================================
-  static Color _tintarSuperficie(Color baseColor, Color tintColor, double opacity) {
-    return Color.alphaBlend(tintColor.withValues(alpha: opacity), baseColor);
-  }
+  // 60% Neutro constante y respirable (nunca compite con los datos financieros)
+  static Color obtenerFondoCalido(Color colorPrimario) => AppTokens.lightBg;
 
   static ThemeConfig light({Color primary = defaultPrimary, AppStyle style = AppStyle.standard}) {
-    // Generación dinámica del fondo cálido personalizado según el color seleccionado
-    final Color warmBackground = obtenerFondoCalido(primary);
-    const Color plainSurface = Colors.white; // Tarjetas blancas nítidas para alto contraste sobre fondo cálido
-
-    final Color dynamicSecondary = obtenerColorSecundario(primary);
+    final Color primaryValidado = _normalizarPrimario(primary);
+    final Color dynamicSecondary = obtenerColorSecundario(primaryValidado);
 
     return ThemeConfig(
       brightness: Brightness.light,
-      primary: primary,
+      primary: primaryValidado,
       secondary: dynamicSecondary,
-      background: warmBackground,
-      surface: plainSurface,
-      onBackground: const Color(0xFF1E293B), // Slate 800 para legibilidad premium
+      background: AppTokens.lightBg,
+      surface: AppTokens.lightSurface,
+      onBackground: AppTokens.lightInk,
       style: style,
     );
   }
 
-  static ThemeConfig dark({Color primary = const Color(0xFF64B5F6), AppStyle style = AppStyle.standard}) {
-    // Fondos oscuros cálidos slate con Surface Tinting del color primario
-    const Color darkBackgroundBase = Color(0xFF161E2D); // Base azulada/oscura muy profunda
-    const Color darkSurfaceBase = Color(0xFF222F43);    // Tarjetas ligeramente más claras
-    
-    final Color tintedBackground = _tintarSuperficie(darkBackgroundBase, primary, 0.04);
-    final Color tintedSurface = _tintarSuperficie(darkSurfaceBase, primary, 0.06);
-
-    final Color dynamicSecondary = obtenerColorSecundario(primary);
+  static ThemeConfig dark({Color primary = defaultPrimary, AppStyle style = AppStyle.standard}) {
+    final Color primaryValidado = _normalizarPrimario(primary);
+    final Color dynamicSecondary = obtenerColorSecundario(primaryValidado);
 
     return ThemeConfig(
       brightness: Brightness.dark,
-      primary: primary,
+      primary: primaryValidado,
       secondary: dynamicSecondary,
-      background: tintedBackground,
-      surface: tintedSurface,
-      onBackground: ColoresApp.textoOscuro, // Blanco tiza legible
+      background: AppTokens.darkBg,
+      surface: AppTokens.darkSurface,
+      onBackground: AppTokens.darkInk,
       style: style,
     );
+  }
+
+  static Color _normalizarPrimario(Color color) {
+    final v = color.toARGB32();
+    for (final c in coloresDisponibles) {
+      if (c.toARGB32() == v) return c;
+    }
+    return defaultPrimary;
   }
 }
 
 // =============================================================================
-// 4. TEMA APP (CONSTRUCTOR DINÁMICO)
+// 4. TEMA APP (ARQUITECTURA FINTECH 60-30-10)
 // =============================================================================
 class TemaApp {
-
   static ThemeData obtenerTema(ThemeConfig config) {
     final isDark = config.isDark;
     final extensionColores = isDark ? InsoftColors.dark : InsoftColors.light;
 
-    final primaryContainer = isDark ? config.primary.withValues(alpha: 0.2) : config.primary.withValues(alpha: 0.1);
-    final onPrimaryContainer = isDark ? config.onBackground : config.primary;
+    final Color borderSubtle = isDark ? AppTokens.darkBorder : AppTokens.lightBorder;
+    final Color textPrimary = isDark ? AppTokens.darkInk : AppTokens.lightInk;
+    final Color textMuted = isDark ? AppTokens.darkMuted : AppTokens.lightMuted;
 
+    // En modo oscuro usamos el acento limpio para elementos interactivos, y primary profundo para barras
+    final Color primaryAdaptado = isDark ? config.secondary : config.primary;
 
     BorderRadius borderRadiusGeneral;
     OutlinedBorder shapeBoton;
 
     switch (config.style) {
       case AppStyle.modern:
-        borderRadiusGeneral = BorderRadius.circular(30.0);
+        borderRadiusGeneral = BorderRadius.circular(24.0);
         shapeBoton = const StadiumBorder();
         break;
       case AppStyle.elegant:
-        borderRadiusGeneral = BorderRadius.zero;
-        shapeBoton = const RoundedRectangleBorder(borderRadius: BorderRadius.zero);
+        borderRadiusGeneral = BorderRadius.circular(6.0);
+        shapeBoton = RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0));
         break;
       case AppStyle.tech:
-        borderRadiusGeneral = BorderRadius.circular(8.0);
-        shapeBoton = BeveledRectangleBorder(borderRadius: BorderRadius.circular(8.0));
+        borderRadiusGeneral = BorderRadius.circular(10.0);
+        shapeBoton = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0));
         break;
       case AppStyle.standard:
-        borderRadiusGeneral = BorderRadius.circular(16.0); // Subimos un poco el estándar
-        shapeBoton = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.0));
+        borderRadiusGeneral = BorderRadius.circular(14.0);
+        shapeBoton = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.0));
         break;
     }
-    final Color colorAdaptado = isDark ? ColorScheme.fromSeed(seedColor: config.primary, brightness: Brightness.dark).primary : config.primary;
+
+    const tabular = [FontFeature.tabularFigures()];
 
     return ThemeData(
       useMaterial3: true,
       brightness: config.brightness,
-      primaryColor: colorAdaptado,
+      primaryColor: config.primary,
       scaffoldBackgroundColor: config.background,
       canvasColor: config.background,
       fontFamily: 'Inter',
@@ -355,12 +308,14 @@ class TemaApp {
         seedColor: config.primary,
         brightness: config.brightness,
       ).copyWith(
+        primary: primaryAdaptado,
         secondary: config.secondary,
         surface: config.surface,
-        onSurface: config.onBackground,
+        onSurface: textPrimary,
         error: ColoresApp.error,
-        primaryContainer: primaryContainer,
-        onPrimaryContainer: onPrimaryContainer,
+        outline: borderSubtle,
+        primaryContainer: primaryAdaptado.withValues(alpha: isDark ? 0.18 : 0.08),
+        onPrimaryContainer: isDark ? textPrimary : config.primary,
       ),
 
       cardTheme: CardThemeData(
@@ -368,59 +323,64 @@ class TemaApp {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: borderRadiusGeneral,
-          side: BorderSide(
-            color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05),
-          ),
+          side: BorderSide(color: borderSubtle, width: 1),
         ),
       ),
-      
+
       textTheme: TextTheme(
-        displayLarge: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        displayMedium: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        displaySmall: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        headlineLarge: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        headlineMedium: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        headlineSmall: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        titleLarge: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        titleMedium: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        titleSmall: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        bodyLarge: TextStyle(color: isDark ? Colors.white : const Color(0xFF1E293B)), // Textos legibles en oscuros
-        bodyMedium: TextStyle(color: isDark ? Colors.white70 : const Color(0xFF1E293B)),
-        bodySmall: TextStyle(color: isDark ? Colors.white60 : const Color(0xFF1E293B)),
-        labelLarge: TextStyle(color: isDark ? Colors.white : colorAdaptado),
-        labelMedium: TextStyle(color: isDark ? Colors.white70 : colorAdaptado),
-        labelSmall: TextStyle(color: isDark ? Colors.white60 : colorAdaptado),
+        displayLarge: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w800),
+        displayMedium: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w800),
+        displaySmall: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w700),
+        headlineLarge: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w700),
+        headlineMedium: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w700),
+        headlineSmall: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w700),
+        titleLarge: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w700),
+        titleMedium: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w600),
+        titleSmall: TextStyle(color: textPrimary, fontFeatures: tabular, fontWeight: FontWeight.w600),
+        bodyLarge: TextStyle(color: textPrimary, fontFeatures: tabular),
+        bodyMedium: TextStyle(color: textPrimary, fontFeatures: tabular),
+        bodySmall: TextStyle(color: textMuted, fontFeatures: tabular),
+        labelLarge: TextStyle(color: textPrimary, fontWeight: FontWeight.w600),
+        labelMedium: TextStyle(color: textMuted, fontWeight: FontWeight.w600),
+        labelSmall: TextStyle(color: textMuted),
       ),
 
       dialogTheme: DialogThemeData(
         backgroundColor: config.surface,
-        shape: RoundedRectangleBorder(borderRadius: borderRadiusGeneral),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: borderSubtle),
+        ),
         titleTextStyle: TextStyle(
-            fontFamily: 'Poppins', fontWeight: FontWeight.bold, fontSize: 20,
-            color: isDark ? Colors.white : config.primary
+          fontFamily: 'Poppins',
+          fontWeight: FontWeight.w700,
+          fontSize: 18,
+          color: textPrimary,
         ),
       ),
 
-      // ✨ Globals Text Selection (Cursor & Highlight)
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: config.secondary,
-        selectionColor: config.secondary.withValues(alpha: 0.3),
+        selectionColor: config.secondary.withValues(alpha: 0.2),
         selectionHandleColor: config.secondary,
       ),
 
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        border: OutlineInputBorder(borderRadius: borderRadiusGeneral, borderSide: BorderSide.none),
+        fillColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        border: OutlineInputBorder(
+          borderRadius: borderRadiusGeneral,
+          borderSide: BorderSide(color: borderSubtle),
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: borderRadiusGeneral,
-          borderSide: BorderSide(color: isDark ? Colors.white12 : config.primary.withValues(alpha: 0.08)),
+          borderSide: BorderSide(color: borderSubtle, width: 1),
         ),
-        // ✨ Aquí usamos el color Secundario Vibrante
         focusedBorder: OutlineInputBorder(
           borderRadius: borderRadiusGeneral,
-          borderSide: BorderSide(color: config.secondary, width: 2),
+          borderSide: BorderSide(color: config.secondary, width: 1.5),
         ),
       ),
 
@@ -429,78 +389,77 @@ class TemaApp {
           backgroundColor: config.primary,
           foregroundColor: Colors.white,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           shape: shapeBoton,
         ),
       ),
 
-      // ✨ Agregamos el FAB con el color Secundario
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: config.secondary,
-        foregroundColor: isDark ? Colors.black : Colors.white,
-        elevation: 4,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        foregroundColor: Colors.white,
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
 
-      // ✨ Agregamos el NavigationBar con el indicador Secundario
       navigationBarTheme: NavigationBarThemeData(
-        indicatorColor: config.secondary.withValues(alpha: 0.25),
+        elevation: 0,
+        height: 68,
+        indicatorColor: primaryAdaptado.withValues(alpha: isDark ? 0.2 : 0.12),
         backgroundColor: config.surface,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return IconThemeData(color: config.secondary); 
+            return IconThemeData(color: primaryAdaptado);
           }
-          return IconThemeData(color: isDark ? Colors.white54 : Colors.black54);
+          return IconThemeData(color: textMuted);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-             return TextStyle(fontWeight: FontWeight.bold, color: config.secondary, fontSize: 12);
+            return TextStyle(fontWeight: FontWeight.w700, color: primaryAdaptado, fontSize: 12);
           }
-          return TextStyle(fontWeight: FontWeight.w500, color: isDark ? Colors.white54 : Colors.black54, fontSize: 12);
+          return TextStyle(fontWeight: FontWeight.w500, color: textMuted, fontSize: 12);
         }),
       ),
 
-      // ✨ [Refinamiento Premium] Snackbars flotantes tipo píldora
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)), // Píldora
-        backgroundColor: isDark ? const Color(0xFF334155) : const Color(0xFF1E293B), // Slate oscuro sofisticado
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFF0F172A),
         contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontFamily: 'Inter'),
-        elevation: 8,
+        elevation: 4,
       ),
 
-      // ✨ [Refinamiento Premium] BottomSheets iOS-style (Curvas grandes)
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: config.surface,
         elevation: 0,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(32),
-            topRight: Radius.circular(32),
+            topLeft: Radius.circular(28),
+            topRight: Radius.circular(28),
           ),
         ),
       ),
 
-      // ✨ [Refinamiento Premium] Divisores súper sutiles para evitar ruido visual
       dividerTheme: DividerThemeData(
-        color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.05),
+        color: borderSubtle,
         thickness: 1,
         space: 1,
       ),
 
       appBarTheme: AppBarTheme(
-        backgroundColor: config.style == AppStyle.modern ? Colors.transparent : config.background,
+        backgroundColor: config.primary,
+        foregroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
-        centerTitle: config.style != AppStyle.elegant,
-        iconTheme: IconThemeData(color: isDark ? Colors.white : config.primary),
-        titleTextStyle: TextStyle(
-          fontFamily: 'Poppins', fontWeight: FontWeight.w600, fontSize: 18,
-          color: isDark ? Colors.white : config.primary,
+        centerTitle: true,
+        iconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: const TextStyle(
+          fontFamily: 'Poppins',
+          fontWeight: FontWeight.w600,
+          fontSize: 17,
+          color: Colors.white,
         ),
       ),
 
-      // ✨ [Nuevo] Drawer dinámico basado en MyPagesTema
       drawerTheme: DrawerThemeData(
         backgroundColor: config.surface,
         elevation: 0,
@@ -512,13 +471,12 @@ class TemaApp {
         ),
       ),
 
-      // ✨ [Nuevo] ListTiles dinámicos
       listTileTheme: ListTileThemeData(
-        iconColor: colorAdaptado,
-        textColor: config.onBackground,
-        titleTextStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-        subtitleTextStyle: TextStyle(color: config.onBackground.withValues(alpha: 0.6), fontSize: 13),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+        iconColor: primaryAdaptado,
+        textColor: textPrimary,
+        titleTextStyle: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: textPrimary),
+        subtitleTextStyle: TextStyle(color: textMuted, fontSize: 12),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
@@ -536,16 +494,15 @@ class ProveedorTema extends ChangeNotifier {
   ThemeMode get modoTema => _modoTema;
   Color get colorSeleccionado => _colorSeleccionado;
   AppStyle get estiloSeleccionado => _estiloSeleccionado;
-
   Color get colorTema => _colorSeleccionado;
 
   void cambiarColor(AppThemeColor modo) {
     if (modo == AppThemeColor.azul) {
-      cambiarColorPrimario(const Color(0xFF003366));
+      cambiarColorPrimario(AppPalettes.azulFintech);
     } else if (modo == AppThemeColor.bosque) {
-      cambiarColorPrimario(const Color(0xFF1B5E20));
+      cambiarColorPrimario(AppPalettes.esmeraldaFintech);
     } else if (modo == AppThemeColor.morado) {
-      cambiarColorPrimario(const Color(0xFF4A148C));
+      cambiarColorPrimario(AppPalettes.indigoEscolar);
     }
   }
 
@@ -556,17 +513,19 @@ class ProveedorTema extends ChangeNotifier {
   Future<void> _cargarPreferencias() async {
     final prefs = await SharedPreferences.getInstance();
 
-    bool? esOscuro = prefs.getBool('esOscuro');
+    final bool? esOscuro = prefs.getBool('esOscuro');
     if (esOscuro != null) _modoTema = esOscuro ? ThemeMode.dark : ThemeMode.light;
 
-    int? colorValue = prefs.getInt('colorTema');
-    if (colorValue != null) _colorSeleccionado = Color(colorValue);
+    final int? colorValue = prefs.getInt('colorTema');
+    if (colorValue != null) {
+      _colorSeleccionado = AppPalettes._normalizarPrimario(Color(colorValue));
+    }
 
-    String? estiloNombre = prefs.getString('estiloTema');
+    final String? estiloNombre = prefs.getString('estiloTema');
     if (estiloNombre != null) {
       _estiloSeleccionado = AppStyle.values.firstWhere(
-              (e) => e.name == estiloNombre,
-          orElse: () => AppStyle.standard
+        (e) => e.name == estiloNombre,
+        orElse: () => AppStyle.standard,
       );
     }
     notifyListeners();
@@ -586,7 +545,7 @@ class ProveedorTema extends ChangeNotifier {
   }
 
   void cambiarColorPrimario(Color nuevoColor) {
-    _colorSeleccionado = nuevoColor;
+    _colorSeleccionado = AppPalettes._normalizarPrimario(nuevoColor);
     _guardarPreferencias();
     notifyListeners();
   }
@@ -598,7 +557,7 @@ class ProveedorTema extends ChangeNotifier {
   }
 
   ThemeConfig get configActual {
-    bool esOscuro = _modoTema == ThemeMode.dark;
+    final bool esOscuro = _modoTema == ThemeMode.dark;
     return esOscuro
         ? AppPalettes.dark(primary: _colorSeleccionado, style: _estiloSeleccionado)
         : AppPalettes.light(primary: _colorSeleccionado, style: _estiloSeleccionado);

@@ -1,18 +1,18 @@
 <?php
 /**
- * Rutas de Gestión de Usuarios y Perfiles - Tesorería API
+ * Rutas de Gestión de Usuarios, Alumnos y Padres de Familia - Tesorería API (Aislado por grupo_id)
  */
 
 switch ($accion) {
     case 'verificarCelularEnUso':
-        $celular = $data['celular'] ?? '';
+        $celular = trim((string)($data['celular'] ?? ''));
         $excluirId = isset($data['excluirId']) ? (int)$data['excluirId'] : null;
-        
+
         if (empty($celular)) {
             echo json_encode(['ok' => true, 'enUso' => false]);
             exit;
         }
-        
+
         if ($excluirId !== null) {
             $stmt = $pdo->prepare("SELECT COUNT(*) FROM DSI_salon_usuarios WHERE celular = ? AND id != ?");
             $stmt->execute([$celular, $excluirId]);
@@ -20,181 +20,136 @@ switch ($accion) {
             $stmt = $pdo->prepare("SELECT COUNT(*) FROM DSI_salon_usuarios WHERE celular = ?");
             $stmt->execute([$celular]);
         }
-        
+
         $count = (int)$stmt->fetchColumn();
         echo json_encode(['ok' => true, 'enUso' => $count > 0]);
         break;
 
     case 'sincronizarUsuarioBD':
-        $uid = $data['uid'];
-        $email = $data['email'] ?? '';
-        $nombre = $data['nombre'] ?? '';
-        $fotoGoogle = $data['fotoGoogle'] ?? '';
-        
-        $esSuperAdminEmail = (strtolower($email) === 'gurenge.leveling@gmail.com');
+        // Si el cliente envió Firebase ID Token válido, usar estrictamente ese UID/email
+        $uid = $verifiedFirebaseUid ?: trim((string)($data['uid'] ?? ''));
+        $email = $verifiedFirebaseEmail ?: trim((string)($data['email'] ?? ''));
+        $nombre = trim((string)($data['nombre'] ?? ''));
+        $fotoGoogle = trim((string)($data['fotoGoogle'] ?? ''));
 
-        // Función de normalización integrada
-        if (!function_exists('normalizarNombre')) {
-            function normalizarNombre($str) {
-                $str = strtolower($str);
-                $reemplazos = [
-                    'á'=>'a', 'é'=>'e', 'í'=>'i', 'ó'=>'o', 'ú'=>'u',
-                    'à'=>'a', 'è'=>'e', 'ì'=>'i', 'ò'=>'o', 'ù'=>'u',
-                    'ä'=>'a', 'ë'=>'e', 'ï'=>'i', 'ö'=>'o', 'ü'=>'u',
-                    'ñ'=>'n', 'ñ'=>'n',
-                    'Á'=>'a', 'É'=>'e', 'Í'=>'i', 'Ó'=>'o', 'Ú'=>'u'
-                ];
-                $str = strtr($str, $reemplazos);
-                $str = preg_replace('/\s+/', ' ', $str);
-                return trim($str);
-            }
+        if (empty($uid)) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msj' => 'UID de usuario requerido.']);
+            exit;
         }
 
-        if ($esSuperAdminEmail) {
-            // Eliminar cualquier duplicado que tenga este correo o uid con un ID diferente de 1 para evitar violar la restricción UNIQUE
-            $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE email = ? AND id != 1")->execute([$email]);
-            if (!empty($uid)) {
-                $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE uid = ? AND id != 1")->execute([$uid]);
-            }
+        $esSuperAdminEmail = (strtolower($email) === 'gurenge.leveling@gmail.com');
 
-            // 1. Validar e imponer el Super Administrador en ID = 1
+        if ($esSuperAdminEmail) {
+            $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE email = ? AND id != 1")->execute([$email]);
+            $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE uid = ? AND id != 1")->execute([$uid]);
+
             $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE id = 1");
             $stmt->execute();
             $user = $stmt->fetch();
 
             if ($user) {
-                // Si existe pero los datos cambiaron (ej: UID o Email anterior), los corregimos (estado 1 = activo)
                 $pdo->prepare("UPDATE DSI_salon_usuarios SET uid = ?, email = ?, rol = 'SuperAdmin', estado = 1 WHERE id = 1")->execute([$uid, $email]);
-                // Volver a consultar para obtener datos actualizados
                 $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE id = 1");
                 $stmt->execute();
                 $user = $stmt->fetch();
             } else {
-                // Si por alguna razón no existe el ID 1, lo insertamos explícitamente con ID = 1
                 $stmt = $pdo->prepare("INSERT INTO DSI_salon_usuarios (id, uid, nombre, email, foto_url, rol, estado, fecha_registro) VALUES (1, ?, ?, ?, ?, 'SuperAdmin', 1, NOW())");
                 $stmt->execute([$uid, $nombre, $email, $fotoGoogle]);
-                
                 $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE id = 1");
                 $stmt->execute();
                 $user = $stmt->fetch();
             }
         } else {
-            // Lógica normal para los demás usuarios
-            $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE uid = ?");
+            // Coincidencia estricta por UID o por Email exacto (SIN auto-fusión global por nombre entre colegios)
+            $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE uid = ? LIMIT 1");
             $stmt->execute([$uid]);
             $user = $stmt->fetch();
-            
-            if (!$user && $email) {
-                $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE email = ?");
+
+            if (!$user && !empty($email)) {
+                $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE email = ? LIMIT 1");
                 $stmt->execute([$email]);
                 $user = $stmt->fetch();
                 if ($user) {
-                    // Evitar que otro usuario tome el ID 1
                     if ((int)$user['id'] === 1) {
                         http_response_code(403);
                         echo json_encode(['ok' => false, 'msj' => 'Conflicto de cuenta de administrador principal.']);
                         exit;
                     }
                     $pdo->prepare("UPDATE DSI_salon_usuarios SET uid = ? WHERE id = ?")->execute([$uid, $user['id']]);
-                    $user['uid'] = $uid; // Sincronizar localmente el uid recién agregado
-                }
-            }
-
-            // FALLBACK por NOMBRE (Flexible e Inteligente para Fusión Segura)
-            if (!$user && $nombre) {
-                // 1. Intentar coincidencia exacta de nombre
-                $stmt = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE nombre = ? AND (uid IS NULL OR uid = '')");
-                $stmt->execute([$nombre]);
-                $user = $stmt->fetch();
-                
-                if ($user) {
-                    if ((int)$user['id'] === 1) {
-                        http_response_code(403);
-                        echo json_encode(['ok' => false, 'msj' => 'Conflicto de vinculación con administrador principal.']);
-                        exit;
-                    }
-                    $pdo->prepare("UPDATE DSI_salon_usuarios SET uid = ?, email = ? WHERE id = ?")->execute([$uid, $email, $user['id']]);
                     $user['uid'] = $uid;
-                    $user['email'] = $email;
-                } else {
-                    // 2. Intentar coincidencia flexible normalizando cadenas
-                    $stmtTodos = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE (uid IS NULL OR uid = '') AND id != 1");
-                    $stmtTodos->execute();
-                    $todos = $stmtTodos->fetchAll();
-                    
-                    $nombreGoogleNorm = normalizarNombre($nombre);
-                    foreach ($todos as $uManual) {
-                        if (normalizarNombre($uManual['nombre']) === $nombreGoogleNorm) {
-                            $user = $uManual;
-                            $pdo->prepare("UPDATE DSI_salon_usuarios SET uid = ?, email = ? WHERE id = ?")->execute([$uid, $email, $user['id']]);
-                            $user['uid'] = $uid;
-                            $user['email'] = $email;
-                            break;
-                        }
-                    }
                 }
             }
         }
 
         if ($user) {
-            // Actualizar foto si el registro viejo no tenía
-            if ($fotoGoogle) {
-                $pdo->prepare("UPDATE DSI_salon_usuarios SET foto_url = ? WHERE id = ? AND (foto_url IS NULL OR foto_url = '')")->execute([$fotoGoogle, $user['id']]);
-                if (empty($user['foto_url'])) {
-                    $user['foto_url'] = $fotoGoogle;
-                }
+            if (!empty($fotoGoogle) && empty($user['foto_url'])) {
+                $pdo->prepare("UPDATE DSI_salon_usuarios SET foto_url = ? WHERE id = ?")->execute([$fotoGoogle, $user['id']]);
+                $user['foto_url'] = $fotoGoogle;
             }
-        }
-        
-        if ($user) {
-            // En base de datos, 1 es activo, 0 es bloqueado/inactivo
-            if ((int)$user['estado'] === 0) { 
-                echo json_encode(['ok' => true, 'status' => 'bloqueado']); 
-                exit; 
+            if ((int)$user['estado'] === 0) {
+                echo json_encode(['ok' => true, 'status' => 'bloqueado']);
+                exit;
             }
-            $rol = $user['rol'];
-            if ($esSuperAdminEmail) {
-                $rol = 'SuperAdmin';
-            }
+            $rol = $esSuperAdminEmail ? 'SuperAdmin' : $user['rol'];
             $estadoStr = ((int)$user['estado'] === 1) ? 'activo' : 'inactivo';
-            echo json_encode([ 'ok' => true, 'status' => 'OK', 'usuario' => [
-                'id' => (int)$user['id'], 'uid' => $uid, 'nombre' => $user['nombre'], 'celular' => $user['celular'],
-                'email' => $user['email'], 'foto_url' => $user['foto_url'], 'rol' => $rol, 'direccion' => $user['direccion'],
-                'edad' => (int)$user['edad'], 'sexo' => $user['sexo'], 'estado' => $estadoStr, 'terminos_aceptados' => (int)($user['terminos_aceptados'] ?? 0)
-            ]]);
+            echo json_encode([
+                'ok' => true,
+                'status' => 'OK',
+                'usuario' => [
+                    'id' => (int)$user['id'],
+                    'uid' => $uid,
+                    'nombre' => $user['nombre'],
+                    'celular' => $user['celular'] ?? '',
+                    'email' => $user['email'] ?? '',
+                    'foto_url' => $user['foto_url'] ?? '',
+                    'rol' => $rol,
+                    'direccion' => $user['direccion'] ?? '',
+                    'edad' => (int)($user['edad'] ?? 0),
+                    'sexo' => $user['sexo'] ?? '',
+                    'estado' => $estadoStr,
+                    'terminos_aceptados' => (int)($user['terminos_aceptados'] ?? 0)
+                ]
+            ]);
         } else {
-            // Crear usuario nuevo (estado 1 = activo)
             $rolAsignado = 'Alumno';
             $stmt = $pdo->prepare("INSERT INTO DSI_salon_usuarios (uid, nombre, email, foto_url, rol, fecha_registro, estado) VALUES (?, ?, ?, ?, ?, NOW(), 1)");
-            $stmt->execute([$uid, $nombre, $email, $fotoGoogle, $rolAsignado]);
-            echo json_encode([ 'ok' => true, 'status' => 'UsuarioNuevo', 'usuario' => [
-                'id' => (int)$pdo->lastInsertId(), 'uid' => $uid, 'nombre' => $nombre, 'email' => $email, 'foto_url' => $fotoGoogle, 'rol' => $rolAsignado, 'celular' => '', 'terminos_aceptados' => 0
-            ]]);
+            $stmt->execute([$uid, $nombre, empty($email) ? null : $email, $fotoGoogle, $rolAsignado]);
+            echo json_encode([
+                'ok' => true,
+                'status' => 'UsuarioNuevo',
+                'usuario' => [
+                    'id' => (int)$pdo->lastInsertId(),
+                    'uid' => $uid,
+                    'nombre' => $nombre,
+                    'email' => $email,
+                    'foto_url' => $fotoGoogle,
+                    'rol' => $rolAsignado,
+                    'celular' => '',
+                    'terminos_aceptados' => 0
+                ]
+            ]);
         }
         break;
 
     case 'guardarPerfilCompletado':
-        $id = (int)($data['id'] ?? 0);
-        $uid = $data['uid'];
-        $email = $data['email'] ?? '';
-        $nombre = $data['nombre'];
-        $celular = $data['celular'];
-        $direccion = $data['direccion'];
-        $edad = (int)$data['edad'];
-        $sexo = $data['sexo'];
-        $fotoUrl = $data['fotoUrl'] ?? '';
-        
+        $uid = $verifiedFirebaseUid ?: trim((string)($data['uid'] ?? ''));
+        $email = $verifiedFirebaseEmail ?: trim((string)($data['email'] ?? ''));
+        $nombre = trim((string)($data['nombre'] ?? ''));
+        $celular = trim((string)($data['celular'] ?? ''));
+        $direccion = trim((string)($data['direccion'] ?? ''));
+        $edad = (int)($data['edad'] ?? 0);
+        $sexo = trim((string)($data['sexo'] ?? ''));
+        $fotoUrl = trim((string)($data['fotoUrl'] ?? ''));
+
         $esSuperAdminEmail = (strtolower($email) === 'gurenge.leveling@gmail.com');
 
         if ($esSuperAdminEmail) {
             $id = 1;
-            // Eliminar cualquier duplicado que tenga este correo o uid con un ID diferente de 1 para evitar violar la restricción UNIQUE
             $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE email = ? AND id != 1")->execute([$email]);
             if (!empty($uid)) {
                 $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE uid = ? AND id != 1")->execute([$uid]);
             }
-
-            // Asegurarnos de que el ID 1 esté reservado al Super Administrador (estado 1 = activo)
             $stmt = $pdo->prepare("SELECT id FROM DSI_salon_usuarios WHERE id = 1");
             $stmt->execute();
             if (!$stmt->fetch()) {
@@ -205,20 +160,31 @@ switch ($accion) {
                 $stmt->execute([$nombre, $celular, $direccion, $edad, $sexo, $uid, $email]);
             }
         } else {
-            if ($id === 0 || $id === 1) {
-                $stmt = $pdo->prepare("SELECT id FROM DSI_salon_usuarios WHERE uid = ?");
+            // Resolver SIEMPRE por uid autenticado (nunca permitir editar el perfil de otro usuario por ID arbitrario)
+            $id = 0;
+            if (!empty($uid)) {
+                $stmt = $pdo->prepare("SELECT id FROM DSI_salon_usuarios WHERE uid = ? LIMIT 1");
                 $stmt->execute([$uid]);
+                $exist = $stmt->fetch();
+                if ($exist) $id = (int)$exist['id'];
+            }
+            if ($id === 0 && !empty($email)) {
+                $stmt = $pdo->prepare("SELECT id FROM DSI_salon_usuarios WHERE email = ? AND id != 1 LIMIT 1");
+                $stmt->execute([$email]);
                 $exist = $stmt->fetch();
                 if ($exist) {
                     $id = (int)$exist['id'];
-                } else {
-                    $rolAsignado = 'Alumno';
-                    $stmt = $pdo->prepare("INSERT INTO DSI_salon_usuarios (uid, nombre, email, celular, direccion, edad, sexo, foto_url, rol, fecha_registro, estado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), 1)");
-                    $stmt->execute([$uid, $nombre, $email, $celular, $direccion, $edad, $sexo, $fotoUrl, $rolAsignado]);
-                    $id = (int)$pdo->lastInsertId();
+                    if (!empty($uid)) {
+                        $pdo->prepare("UPDATE DSI_salon_usuarios SET uid = ? WHERE id = ?")->execute([$uid, $id]);
+                    }
                 }
             }
-            if ($id > 1) {
+
+            if ($id === 0) {
+                $stmt = $pdo->prepare("INSERT INTO DSI_salon_usuarios (uid, nombre, email, celular, direccion, edad, sexo, foto_url, rol, fecha_registro, estado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Alumno', NOW(), 1)");
+                $stmt->execute([$uid, $nombre, empty($email) ? null : $email, $celular, $direccion, $edad, $sexo, $fotoUrl]);
+                $id = (int)$pdo->lastInsertId();
+            } elseif ($id > 1) {
                 $stmt = $pdo->prepare("UPDATE DSI_salon_usuarios SET nombre = ?, celular = ?, direccion = ?, edad = ?, sexo = ? WHERE id = ?");
                 $stmt->execute([$nombre, $celular, $direccion, $edad, $sexo, $id]);
             }
@@ -226,221 +192,340 @@ switch ($accion) {
         echo json_encode(['ok' => true, 'id' => $id]);
         break;
 
+    // Lista completa SOLO de integrantes del salón activo (con rol y estado propios del salón)
     case 'listarUsuariosCompleto':
-        if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') { http_response_code(403); echo json_encode(['ok' => false, 'msj' => 'No autorizado']); exit; }
-        $stmt = $pdo->query("SELECT id, nombre, celular, email, foto_url, rol, direccion, edad, sexo, estado, updated_at FROM DSI_salon_usuarios ORDER BY nombre ASC");
-        $datos = $stmt->fetchAll();
+        if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
+        $stmt = $pdo->prepare("
+            SELECT 
+                u.id, u.nombre, u.celular, u.email, u.foto_url,
+                ug.rol as rol,
+                ug.tipo_integrante,
+                ug.nombre_alumno,
+                u.direccion, u.edad, u.sexo,
+                ug.estado as estado_grupo,
+                u.updated_at
+            FROM DSI_usuario_grupos ug
+            JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+            WHERE ug.grupo_id = ?
+            ORDER BY u.nombre ASC
+        ");
+        $stmt->execute([$grupoId]);
+        $datos = $stmt->fetchAll(PDO::FETCH_ASSOC);
         foreach ($datos as &$u) {
-            $u['estado'] = ((int)$u['estado'] === 1) ? 'activo' : 'inactivo';
+            $u['estado'] = ((int)$u['estado_grupo'] === 1) ? 'activo' : 'inactivo';
+            unset($u['estado_grupo']);
         }
         echo json_encode(['ok' => true, 'datos' => $datos]);
         break;
 
-    // NUEVO: Endpoint abierto a cualquier usuario autenticado para ver compañeros del salón
+    // Lista básica SOLO de compañeros activos del salón (sin datos sensibles)
     case 'listarCompaneros':
-        // Solo requiere estar autenticado (adminId > 0 porque el backend resuelve el uid)
-        // Devuelve datos básicos: no expone celular, email, ni datos sensibles
-        $stmt = $pdo->query("SELECT id, nombre, foto_url, rol, estado FROM DSI_salon_usuarios WHERE estado = 1 ORDER BY nombre ASC");
-        $datos = $stmt->fetchAll();
+        $stmt = $pdo->prepare("
+            SELECT u.id, u.nombre, u.foto_url, ug.rol as rol, ug.tipo_integrante, ug.nombre_alumno
+            FROM DSI_usuario_grupos ug
+            JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+            WHERE ug.grupo_id = ? AND ug.estado = 1
+            ORDER BY u.nombre ASC
+        ");
+        $stmt->execute([$grupoId]);
+        $datos = $stmt->fetchAll(PDO::FETCH_ASSOC);
         foreach ($datos as &$u) {
             $u['estado'] = 'activo';
         }
         echo json_encode(['ok' => true, 'datos' => $datos]);
         break;
 
+    // Cambiar rol DENTRO del salón activo (no afecta otros salones)
     case 'cambiarRolUsuario':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false]); exit; }
-        $targetId = (int)$data['targetId'];
-        if ($targetId === 1) {
-            echo json_encode(['ok' => false, 'msj' => 'Operación denegada. El SuperAdministrador Principal (ID = 1) no puede ser modificado.']);
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
             exit;
         }
-        
-        $stmtName = $pdo->prepare("SELECT nombre FROM DSI_salon_usuarios WHERE id = ?");
-        $stmtName->execute([$targetId]);
-        $targetName = $stmtName->fetchColumn() ?: "ID: $targetId";
+        $targetId = (int)($data['targetId'] ?? 0);
+        $nuevoRolRaw = trim((string)($data['nuevoRol'] ?? 'Miembro'));
 
-        $stmt = $pdo->prepare("UPDATE DSI_salon_usuarios SET rol = ? WHERE id = ?");
-        if ($stmt->execute([$data['nuevoRol'], $targetId])) {
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Cambiar Rol', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Cambió rol de $targetName a {$data['nuevoRol']}"]);
-            echo json_encode(['ok' => true]);
-        } else { echo json_encode(['ok' => false]); }
-        break;
- 
-    case 'cambiarEstadoUsuario':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false]); exit; }
-        $targetId = (int)$data['targetId'];
-        if ($targetId === 1) {
-            echo json_encode(['ok' => false, 'msj' => 'Operación denegada. El SuperAdministrador Principal (ID = 1) no puede ser desactivado.']);
+        // Normalizar roles heredados ('Alumno' -> 'Miembro')
+        $nuevoRol = ($nuevoRolRaw === 'Alumno') ? 'Miembro' : $nuevoRolRaw;
+        if (!in_array($nuevoRol, ['SuperAdmin', 'Admin', 'Miembro'], true)) {
+            echo json_encode(['ok' => false, 'msj' => 'Rol no válido.']);
+            exit;
+        }
+        if ($nuevoRol === 'SuperAdmin' && $adminRol !== 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Solo el SuperAdmin del salón puede nombrar otro SuperAdmin.']);
             exit;
         }
 
-        $stmtName = $pdo->prepare("SELECT nombre FROM DSI_salon_usuarios WHERE id = ?");
-        $stmtName->execute([$targetId]);
-        $targetName = $stmtName->fetchColumn() ?: "ID: $targetId";
+        // Verificar que el target pertenezca al salón
+        $stmtTarget = $pdo->prepare("
+            SELECT ug.rol, u.nombre
+            FROM DSI_usuario_grupos ug
+            JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+            WHERE ug.usuario_id = ? AND ug.grupo_id = ?
+            LIMIT 1
+        ");
+        $stmtTarget->execute([$targetId, $grupoId]);
+        $targetRow = $stmtTarget->fetch();
+        if (!$targetRow) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'El usuario no pertenece a este salón.']);
+            exit;
+        }
 
-        $nuevoEstado = $data['nuevoEstado']; // 'activo', 'inactivo', 'bloqueado'
-        $estadoInt = ($nuevoEstado === 'activo') ? 1 : 0;
-        $stmt = $pdo->prepare("UPDATE DSI_salon_usuarios SET estado = ? WHERE id = ?");
-        if ($stmt->execute([$estadoInt, $targetId])) {
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Cambiar Estado Usuario', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Cambió estado de $targetName a $nuevoEstado"]);
+        // Un Admin no puede degradar a un SuperAdmin, ni se puede dejar el salón sin SuperAdmin
+        if ($targetRow['rol'] === 'SuperAdmin') {
+            if ($adminRol !== 'SuperAdmin') {
+                http_response_code(403);
+                echo json_encode(['ok' => false, 'msj' => 'No puedes modificar el rol del SuperAdmin del salón.']);
+                exit;
+            }
+            if ($nuevoRol !== 'SuperAdmin') {
+                $stmtOtrosSA = $pdo->prepare("SELECT COUNT(*) FROM DSI_usuario_grupos WHERE grupo_id = ? AND rol = 'SuperAdmin' AND usuario_id != ? AND estado = 1");
+                $stmtOtrosSA->execute([$grupoId, $targetId]);
+                if ((int)$stmtOtrosSA->fetchColumn() === 0) {
+                    echo json_encode(['ok' => false, 'msj' => 'El salón debe tener al menos un SuperAdmin activo.']);
+                    exit;
+                }
+            }
+        }
+
+        $stmt = $pdo->prepare("UPDATE DSI_usuario_grupos SET rol = ? WHERE usuario_id = ? AND grupo_id = ?");
+        if ($stmt->execute([$nuevoRol, $targetId, $grupoId])) {
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Cambiar Rol', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Cambió rol en salón de {$targetRow['nombre']} a $nuevoRol", $dispositivoGlobal]);
             echo json_encode(['ok' => true]);
         } else {
             echo json_encode(['ok' => false]);
         }
         break;
- 
- 
-    case 'eliminarUsuario':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { echo json_encode(['ok' => false]); exit; }
-        $targetId = (int)$data['targetId'];
-        if ($targetId === 1) {
-            echo json_encode(['ok' => false, 'msj' => 'Operación denegada. El SuperAdministrador Principal (ID = 1) no puede ser eliminado.']);
+
+    // Suspender o reactivar integrante SOLO dentro de este salón
+    case 'cambiarEstadoUsuario':
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
+        $targetId = (int)($data['targetId'] ?? 0);
+        $stmtTarget = $pdo->prepare("
+            SELECT ug.rol, u.nombre
+            FROM DSI_usuario_grupos ug
+            JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+            WHERE ug.usuario_id = ? AND ug.grupo_id = ?
+            LIMIT 1
+        ");
+        $stmtTarget->execute([$targetId, $grupoId]);
+        $targetRow = $stmtTarget->fetch();
+        if (!$targetRow) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'El usuario no pertenece a este salón.']);
+            exit;
+        }
+        if ($targetRow['rol'] === 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No se puede suspender al SuperAdmin del salón.']);
             exit;
         }
 
-        $stmtName = $pdo->prepare("SELECT nombre FROM DSI_salon_usuarios WHERE id = ?");
-        $stmtName->execute([$targetId]);
-        $targetName = $stmtName->fetchColumn() ?: "ID: $targetId";
+        $nuevoEstado = $data['nuevoEstado'] ?? 'inactivo';
+        $estadoInt = ($nuevoEstado === 'activo') ? 1 : 0;
 
-        $stmt = $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE id = ?");
-        if ($stmt->execute([$targetId])) {
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Eliminar Usuario', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Eliminó al usuario $targetName"]);
+        // Si se está reactivando, verificar límite de cupo del salón
+        if ($estadoInt === 1) {
+            $stmtCap = $pdo->prepare("
+                SELECT g.limite_miembros,
+                       (SELECT COUNT(*) FROM DSI_usuario_grupos WHERE grupo_id = g.id AND estado = 1) as actuales
+                FROM DSI_grupos g WHERE g.id = ?
+            ");
+            $stmtCap->execute([$grupoId]);
+            $cap = $stmtCap->fetch();
+            if ($cap && (int)$cap['actuales'] >= (int)$cap['limite_miembros']) {
+                echo json_encode(['ok' => false, 'msj' => "Cupo máximo de {$cap['limite_miembros']} integrantes alcanzado."]);
+                exit;
+            }
+        }
+
+        $stmt = $pdo->prepare("UPDATE DSI_usuario_grupos SET estado = ? WHERE usuario_id = ? AND grupo_id = ?");
+        if ($stmt->execute([$estadoInt, $targetId, $grupoId])) {
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Cambiar Estado Usuario', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Cambió estado en salón de {$targetRow['nombre']} a $nuevoEstado", $dispositivoGlobal]);
             echo json_encode(['ok' => true]);
-        } else { echo json_encode(['ok' => false]); }
+        } else {
+            echo json_encode(['ok' => false]);
+        }
         break;
 
-    case 'fusionarUsuarios':
-        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') { 
-            echo json_encode(['ok' => false, 'msj' => 'No autorizado']); 
-            exit; 
-        }
-        $idOrigen = (int)$data['idOrigen'];
-        $idDestino = (int)$data['idDestino'];
-
-        if ($idOrigen === $idDestino) {
-            echo json_encode(['ok' => false, 'msj' => 'No se puede fusionar un usuario consigo mismo.']);
+    // Retirar integrante del salón (NUNCA borra cuentas globales activas de otros salones)
+    case 'eliminarUsuario':
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
             exit;
         }
-        if ($idOrigen === 1 || $idDestino === 1) {
-            echo json_encode(['ok' => false, 'msj' => 'No se puede fusionar desde o hacia el SuperAdministrador Principal (ID = 1).']);
+        $targetId = (int)($data['targetId'] ?? 0);
+        if ($targetId === $adminId) {
+            echo json_encode(['ok' => false, 'msj' => 'No puedes eliminarte a ti mismo desde esta opción.']);
+            exit;
+        }
+
+        $stmtTarget = $pdo->prepare("
+            SELECT ug.rol, u.nombre, u.uid
+            FROM DSI_usuario_grupos ug
+            JOIN DSI_salon_usuarios u ON u.id = ug.usuario_id
+            WHERE ug.usuario_id = ? AND ug.grupo_id = ?
+            LIMIT 1
+        ");
+        $stmtTarget->execute([$targetId, $grupoId]);
+        $targetRow = $stmtTarget->fetch();
+        if (!$targetRow) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'El usuario no pertenece a este salón.']);
+            exit;
+        }
+        if ($targetRow['rol'] === 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No se puede eliminar al SuperAdmin del salón.']);
+            exit;
+        }
+
+        $pdo->beginTransaction();
+        try {
+            // Eliminar membresía de ESTE salón
+            $pdo->prepare("DELETE FROM DSI_usuario_grupos WHERE usuario_id = ? AND grupo_id = ?")->execute([$targetId, $grupoId]);
+
+            // Si era un alumno manual sin cuenta Firebase y sin otros salones ni pagos, limpiar registro huérfano
+            if (empty($targetRow['uid']) && $targetId !== 1) {
+                $stmtOtrosGrupos = $pdo->prepare("SELECT COUNT(*) FROM DSI_usuario_grupos WHERE usuario_id = ?");
+                $stmtOtrosGrupos->execute([$targetId]);
+                $stmtPagos = $pdo->prepare("SELECT COUNT(*) FROM DSI_salon_pagos WHERE usuario_id = ?");
+                $stmtPagos->execute([$targetId]);
+                if ((int)$stmtOtrosGrupos->fetchColumn() === 0 && (int)$stmtPagos->fetchColumn() === 0) {
+                    $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE id = ?")->execute([$targetId]);
+                }
+            }
+
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Eliminar Usuario', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Retiró del salón a {$targetRow['nombre']}", $dispositivoGlobal]);
+
+            $pdo->commit();
+            echo json_encode(['ok' => true]);
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            echo json_encode(['ok' => false, 'msj' => 'Error al retirar integrante: ' . $e->getMessage()]);
+        }
+        break;
+
+    // Fusionar ficha manual con cuenta real DENTRO del mismo salón
+    case 'fusionarUsuarios':
+        if ($adminRol !== 'SuperAdmin' && $adminRol !== 'Admin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
+        $idOrigen = (int)($data['idOrigen'] ?? 0);
+        $idDestino = (int)($data['idDestino'] ?? 0);
+
+        if ($idOrigen === $idDestino || $idOrigen <= 0 || $idDestino <= 0) {
+            echo json_encode(['ok' => false, 'msj' => 'Selección inválida para fusionar.']);
+            exit;
+        }
+
+        // Seguridad Multi-Tenant: ambos usuarios DEBEN pertenecer a este salón
+        if (!esMiembroGrupoCualquierEstado($pdo, $idOrigen, $grupoId) || !esMiembroGrupoCualquierEstado($pdo, $idDestino, $grupoId)) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Ambos integrantes deben pertenecer a este salón para fusionarse.']);
             exit;
         }
 
         try {
             $pdo->beginTransaction();
 
-            // 1. Obtener datos completos de ambos usuarios para transferencia inteligente
             $stmtUser = $pdo->prepare("SELECT * FROM DSI_salon_usuarios WHERE id = ?");
             $stmtUser->execute([$idOrigen]);
             $uOrigen = $stmtUser->fetch();
-            
+
             $stmtUser->execute([$idDestino]);
             $uDestino = $stmtUser->fetch();
 
             if (!$uOrigen || !$uDestino) {
+                $pdo->rollBack();
                 echo json_encode(['ok' => false, 'msj' => 'Uno de los usuarios no existe.']);
                 exit;
             }
-            
+
+            // No fusionar dos cuentas con distintos UIDs de Firebase reales
+            if (!empty($uOrigen['uid']) && !empty($uDestino['uid']) && $uOrigen['uid'] !== $uDestino['uid']) {
+                $pdo->rollBack();
+                echo json_encode(['ok' => false, 'msj' => 'No se pueden fusionar dos cuentas vinculadas a correos distintos.']);
+                exit;
+            }
+
             $nombreOrigen = $uOrigen['nombre'];
             $nombreDestino = $uDestino['nombre'];
 
-            // Si el destino no tiene vinculación de Google (uid), pero el origen sí la tiene, la transferimos al destino.
-            // Hacemos lo mismo con otros campos relevantes si están vacíos en el destino.
-            $updates = [];
-            $params = [':idDestino' => $idDestino];
+            // Transferir datos faltantes solo si el origen no tiene otros salones
+            $stmtOtros = $pdo->prepare("SELECT COUNT(*) FROM DSI_usuario_grupos WHERE usuario_id = ? AND grupo_id != ?");
+            $stmtOtros->execute([$idOrigen, $grupoId]);
+            $origenTieneOtrosSalones = (int)$stmtOtros->fetchColumn() > 0;
 
-            if (empty($uDestino['uid']) && !empty($uOrigen['uid'])) {
-                $updates[] = "uid = :uid";
-                $params[':uid'] = $uOrigen['uid'];
-            }
-            if (empty($uDestino['email']) && !empty($uOrigen['email'])) {
-                $updates[] = "email = :email";
-                $params[':email'] = $uOrigen['email'];
-            }
-            if (empty($uDestino['celular']) && !empty($uOrigen['celular'])) {
-                $updates[] = "celular = :celular";
-                $params[':celular'] = $uOrigen['celular'];
-            }
-            if (empty($uDestino['foto_url']) && !empty($uOrigen['foto_url'])) {
-                $updates[] = "foto_url = :foto_url";
-                $params[':foto_url'] = $uOrigen['foto_url'];
-            }
-            if (empty($uDestino['direccion']) && !empty($uOrigen['direccion'])) {
-                $updates[] = "direccion = :direccion";
-                $params[':direccion'] = $uOrigen['direccion'];
-            }
-            if (empty($uDestino['edad']) && !empty($uOrigen['edad'])) {
-                $updates[] = "edad = :edad";
-                $params[':edad'] = $uOrigen['edad'];
-            }
-            if (empty($uDestino['sexo']) && !empty($uOrigen['sexo'])) {
-                $updates[] = "sexo = :sexo";
-                $params[':sexo'] = $uOrigen['sexo'];
-            }
-            if (empty($uDestino['terminos_aceptados']) && !empty($uOrigen['terminos_aceptados'])) {
-                $updates[] = "terminos_aceptados = :terminos";
-                $params[':terminos'] = $uOrigen['terminos_aceptados'];
+            if (!$origenTieneOtrosSalones && empty($uDestino['uid']) && !empty($uOrigen['uid'])) {
+                $pdo->prepare("UPDATE DSI_salon_usuarios SET uid = NULL WHERE id = ?")->execute([$idOrigen]);
+                $pdo->prepare("UPDATE DSI_salon_usuarios SET uid = ?, email = COALESCE(NULLIF(email, ''), ?) WHERE id = ?")
+                    ->execute([$uOrigen['uid'], $uOrigen['email'], $idDestino]);
             }
 
-            if (!empty($updates)) {
-                $sqlUp = "UPDATE DSI_salon_usuarios SET " . implode(", ", $updates) . " WHERE id = :idDestino";
-                $pdo->prepare($sqlUp)->execute($params);
-            }
-
-            // 2. Obtener lista de pagos que se van a migrar para sincronizar con Google Sheets después
-            $stmtP = $pdo->prepare("SELECT id, monto, actividad_id FROM DSI_salon_pagos WHERE usuario_id = ?");
-            $stmtP->execute([$idOrigen]);
-            $pagosMigrar = $stmtP->fetchAll();
-
-            // 3. Resolver duplicados en asistencias
-            // Si el destino ya tiene una asistencia registrada para la misma actividad, se borra la del origen
+            // Migrar asistencias SOLO de este salón
             $pdo->prepare("
                 DELETE a FROM DSI_salon_asistencias a
-                WHERE a.usuario_id = :idOrigen
+                WHERE a.usuario_id = :idOrigen AND a.grupo_id = :g1
                 AND EXISTS (
-                    SELECT 1 FROM (SELECT * FROM DSI_salon_asistencias) b
-                    WHERE b.usuario_id = :idDestino AND b.actividad_id = a.actividad_id
+                    SELECT 1 FROM (SELECT usuario_id, actividad_id, grupo_id FROM DSI_salon_asistencias) b
+                    WHERE b.usuario_id = :idDestino AND b.actividad_id = a.actividad_id AND b.grupo_id = :g2
                 )
-            ")->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino]);
+            ")->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino, ':g1' => $grupoId, ':g2' => $grupoId]);
 
-            // Mover las asistencias restantes al destino
-            $pdo->prepare("UPDATE DSI_salon_asistencias SET usuario_id = :idDestino WHERE usuario_id = :idOrigen")
-                ->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino]);
+            $pdo->prepare("UPDATE DSI_salon_asistencias SET usuario_id = :idDestino WHERE usuario_id = :idOrigen AND grupo_id = :g")
+                ->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino, ':g' => $grupoId]);
 
-            // 4. Resolver duplicados en exoneraciones
-            // Si el destino ya está exonerado de la misma actividad, se borra la del origen
+            // Migrar exoneraciones SOLO de este salón
             $pdo->prepare("
                 DELETE e FROM DSI_salon_exoneraciones e
-                WHERE e.usuario_id = :idOrigen
+                WHERE e.usuario_id = :idOrigen AND e.grupo_id = :g1
                 AND EXISTS (
-                    SELECT 1 FROM (SELECT * FROM DSI_salon_exoneraciones) b
-                    WHERE b.usuario_id = :idDestino AND b.actividad_id = e.actividad_id
+                    SELECT 1 FROM (SELECT usuario_id, actividad_id, grupo_id FROM DSI_salon_exoneraciones) b
+                    WHERE b.usuario_id = :idDestino AND b.actividad_id = e.actividad_id AND b.grupo_id = :g2
                 )
-            ")->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino]);
+            ")->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino, ':g1' => $grupoId, ':g2' => $grupoId]);
 
-            // Mover las exoneraciones restantes al destino
-            $pdo->prepare("UPDATE DSI_salon_exoneraciones SET usuario_id = :idDestino WHERE usuario_id = :idOrigen")
-                ->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino]);
+            $pdo->prepare("UPDATE DSI_salon_exoneraciones SET usuario_id = :idDestino WHERE usuario_id = :idOrigen AND grupo_id = :g")
+                ->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino, ':g' => $grupoId]);
 
-            // 5. Transferir los pagos
-            $pdo->prepare("UPDATE DSI_salon_pagos SET usuario_id = :idDestino WHERE usuario_id = :idOrigen")
-                ->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino]);
+            // Migrar pagos SOLO de este salón
+            $stmtP = $pdo->prepare("SELECT id, monto FROM DSI_salon_pagos WHERE usuario_id = ? AND grupo_id = ?");
+            $stmtP->execute([$idOrigen, $grupoId]);
+            $pagosMigrar = $stmtP->fetchAll();
 
-            // 6. Eliminar el usuario de origen
-            $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE id = ?")->execute([$idOrigen]);
+            $pdo->prepare("UPDATE DSI_salon_pagos SET usuario_id = :idDestino WHERE usuario_id = :idOrigen AND grupo_id = :g")
+                ->execute([':idOrigen' => $idOrigen, ':idDestino' => $idDestino, ':g' => $grupoId]);
 
-            // 7. Registrar auditoría
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Fusionar Usuarios', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Fusionó cuenta de '$nombreOrigen' (eliminada) en '$nombreDestino'"]);
+            // Remover membresía duplicada del origen en ESTE salón
+            $pdo->prepare("DELETE FROM DSI_usuario_grupos WHERE usuario_id = ? AND grupo_id = ?")->execute([$idOrigen, $grupoId]);
+
+            // Si el origen era una ficha manual sin otros salones y sin cuenta, eliminar ficha huérfana
+            if (!$origenTieneOtrosSalones && empty($uOrigen['uid']) && $idOrigen !== 1) {
+                $pdo->prepare("DELETE FROM DSI_salon_usuarios WHERE id = ?")->execute([$idOrigen]);
+            }
+
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Fusionar Usuarios', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Fusionó cuenta de '$nombreOrigen' en '$nombreDestino'", $dispositivoGlobal]);
 
             $pdo->commit();
 
-            // 8. Sincronizar en Google Sheets (Fuera de la transacción)
             foreach ($pagosMigrar as $pago) {
                 sincronizarConGoogleSheets('PAGO_EDITADO', [
                     'id' => $pago['id'],
@@ -451,99 +536,186 @@ switch ($accion) {
 
             echo json_encode(['ok' => true]);
         } catch (Exception $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
+            if ($pdo->inTransaction()) $pdo->rollBack();
             echo json_encode(['ok' => false, 'msj' => 'Error al procesar la fusión: ' . $e->getMessage()]);
         }
         break;
 
     case 'actualizarElementoUsuario':
-        $id = (int)$data['id'];
-        // Seguridad: Solo el dueño del perfil o un admin puede editar
-        if ($id !== $adminId && $adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') {
-            http_response_code(403); echo json_encode(['ok' => false, 'msj' => 'No puedes editar este perfil']); exit;
+        $id = (int)($data['id'] ?? 0);
+        $esPropio = ($authUserId > 0 && $id === $authUserId);
+        $esAdminDelSalonDelTarget = ($grupoId > 0 && ($adminRol === 'Admin' || $adminRol === 'SuperAdmin') && esMiembroGrupoCualquierEstado($pdo, $id, $grupoId));
+
+        if (!$esPropio && !$esAdminDelSalonDelTarget) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No puedes editar este perfil.']);
+            exit;
         }
-        if (isset($data['nombre'])) $pdo->prepare("UPDATE DSI_salon_usuarios SET nombre = ? WHERE id = ?")->execute([$data['nombre'], $id]);
-        if (isset($data['celular'])) $pdo->prepare("UPDATE DSI_salon_usuarios SET celular = ? WHERE id = ?")->execute([$data['celular'], $id]);
-        if (isset($data['fotoUrl'])) $pdo->prepare("UPDATE DSI_salon_usuarios SET foto_url = ? WHERE id = ?")->execute([$data['fotoUrl'], $id]);
-        if (isset($data['fcmToken'])) $pdo->prepare("UPDATE DSI_salon_usuarios SET fcm_token = ? WHERE id = ?")->execute([$data['fcmToken'], $id]);
+
+        if (isset($data['nombre']) && trim((string)$data['nombre']) !== '') {
+            $pdo->prepare("UPDATE DSI_salon_usuarios SET nombre = ? WHERE id = ?")->execute([trim((string)$data['nombre']), $id]);
+        }
+        if (isset($data['celular'])) {
+            $pdo->prepare("UPDATE DSI_salon_usuarios SET celular = ? WHERE id = ?")->execute([trim((string)$data['celular']), $id]);
+        }
+        if (isset($data['fotoUrl'])) {
+            $pdo->prepare("UPDATE DSI_salon_usuarios SET foto_url = ? WHERE id = ?")->execute([trim((string)$data['fotoUrl']), $id]);
+        }
+        if ($esPropio && isset($data['fcmToken'])) {
+            $pdo->prepare("UPDATE DSI_salon_usuarios SET fcm_token = ? WHERE id = ?")->execute([$data['fcmToken'], $id]);
+        }
+        // Actualizar datos propios del salón (tipo_integrante / nombre_alumno)
+        if ($grupoId > 0 && isset($data['tipo_integrante'])) {
+            $ti = trim((string)$data['tipo_integrante']);
+            if (in_array($ti, ['Alumno', 'Padre/Madre', 'Apoderado', 'Tesorero'], true)) {
+                $pdo->prepare("UPDATE DSI_usuario_grupos SET tipo_integrante = ? WHERE usuario_id = ? AND grupo_id = ?")->execute([$ti, $id, $grupoId]);
+            }
+        }
+        if ($grupoId > 0 && array_key_exists('nombre_alumno', $data)) {
+            $na = trim((string)($data['nombre_alumno'] ?? ''));
+            $pdo->prepare("UPDATE DSI_usuario_grupos SET nombre_alumno = ? WHERE usuario_id = ? AND grupo_id = ?")->execute([empty($na) ? null : $na, $id, $grupoId]);
+        }
+
         echo json_encode(['ok' => true]);
         break;
 
     case 'sincronizarLoteOffline':
+        if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'No autorizado']);
+            exit;
+        }
         foreach ($data['usuarios'] ?? [] as $u) {
+            $uId = (int)($u['id'] ?? 0);
+            if (!esMiembroGrupoCualquierEstado($pdo, $uId, $grupoId)) continue;
             $stmt = $pdo->prepare("SELECT updated_at FROM DSI_salon_usuarios WHERE id = ?");
-            $stmt->execute([$u['id']]);
+            $stmt->execute([$uId]);
             $remoto = $stmt->fetch();
             if (!$remoto || !$remoto['updated_at'] || (new DateTime($u['updatedAt']) > new DateTime($remoto['updated_at']))) {
-                $pdo->prepare("UPDATE DSI_salon_usuarios SET celular = ?, direccion = ?, edad = ?, sexo = ? WHERE id = ?")->execute([$u['celular'], $u['direccion'], $u['edad'], $u['sexo'], $u['id']]);
+                $pdo->prepare("UPDATE DSI_salon_usuarios SET celular = ?, direccion = ?, edad = ?, sexo = ? WHERE id = ?")
+                    ->execute([$u['celular'], $u['direccion'], $u['edad'], $u['sexo'], $uId]);
             }
         }
         foreach ($data['pagos'] ?? [] as $p) {
-            $ins = $pdo->prepare("INSERT INTO DSI_salon_pagos (usuario_id, actividad_id, monto, fecha_pago, metodo_pago, confirmado) VALUES (?, ?, ?, ?, ?, ?)");
-            $ins->execute([$p['usuarioId'], $p['actividadId'], $p['montoPagado'], $p['fechaPago'], $p['metodoPago'], $p['confirmado'] ? 1 : 0]);
+            $uId = (int)($p['usuarioId'] ?? 0);
+            $aId = (int)($p['actividadId'] ?? 0);
+            if (!esMiembroActivoGrupo($pdo, $uId, $grupoId) || !registroPerteneceAlGrupo($pdo, 'DSI_salon_actividades', $aId, $grupoId)) {
+                continue;
+            }
+            $ins = $pdo->prepare("INSERT INTO DSI_salon_pagos (grupo_id, usuario_id, actividad_id, monto, fecha_pago, metodo_pago, admin_id, confirmado) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+            $ins->execute([$grupoId, $uId, $aId, $p['montoPagado'], $p['fechaPago'], $p['metodoPago'], $adminId, $p['confirmado'] ? 1 : 0]);
         }
         echo json_encode(['ok' => true]);
         break;
 
+    // Registro manual de Alumno o Padre de Familia dentro del salón activo (con validación de cupo)
     case 'registrarAlumnoOffline':
-        $nombre = trim($data['nombre'] ?? '');
-        $email = trim($data['email'] ?? '');
-        $celular = trim($data['celular'] ?? '');
-        
-        if (empty($nombre)) {
-            http_response_code(400);
-            echo json_encode(['ok' => false, 'msj' => 'El nombre del alumno es obligatorio.']);
+        if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Solo los administradores del salón pueden agregar integrantes.']);
             exit;
         }
-        
-        // Si se provee email, validar que no esté ya registrado
+
+        $nombre = trim((string)($data['nombre'] ?? ''));
+        $email = trim((string)($data['email'] ?? ''));
+        $celular = trim((string)($data['celular'] ?? ''));
+        $tipoIntegrante = trim((string)($data['tipo_integrante'] ?? 'Alumno'));
+        $nombreAlumno = trim((string)($data['nombre_alumno'] ?? ''));
+
+        if (!in_array($tipoIntegrante, ['Alumno', 'Padre/Madre', 'Apoderado'], true)) {
+            $tipoIntegrante = 'Alumno';
+        }
+
+        if (empty($nombre)) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'msj' => 'El nombre es obligatorio.']);
+            exit;
+        }
+
+        // Validar límite de cupo del salón
+        $stmtCap = $pdo->prepare("
+            SELECT g.limite_miembros,
+                   (SELECT COUNT(*) FROM DSI_usuario_grupos WHERE grupo_id = g.id AND estado = 1) as actuales
+            FROM DSI_grupos g WHERE g.id = ?
+        ");
+        $stmtCap->execute([$grupoId]);
+        $cap = $stmtCap->fetch();
+        if ($cap && (int)$cap['actuales'] >= (int)$cap['limite_miembros']) {
+            http_response_code(400);
+            echo json_encode([
+                'ok' => false,
+                'msj' => "Este salón alcanzó su límite de {$cap['limite_miembros']} integrantes. Solicita ampliar el cupo."
+            ]);
+            exit;
+        }
+
+        $nuevoId = 0;
+
+        // Si el correo ya existe en la plataforma, vincular directamente esa cuenta a este salón
         if (!empty($email)) {
-            $stmtCheck = $pdo->prepare("SELECT COUNT(*) FROM DSI_salon_usuarios WHERE email = ?");
-            $stmtCheck->execute([$email]);
-            if ((int)$stmtCheck->fetchColumn() > 0) {
-                http_response_code(400);
-                echo json_encode(['ok' => false, 'msj' => 'El correo electrónico ya está registrado.']);
-                exit;
+            $stmtExist = $pdo->prepare("SELECT id FROM DSI_salon_usuarios WHERE email = ? LIMIT 1");
+            $stmtExist->execute([$email]);
+            $existId = (int)($stmtExist->fetchColumn() ?: 0);
+            if ($existId > 0) {
+                if (esMiembroGrupoCualquierEstado($pdo, $existId, $grupoId)) {
+                    http_response_code(400);
+                    echo json_encode(['ok' => false, 'msj' => 'Esta persona ya está registrada en este salón.']);
+                    exit;
+                }
+                $nuevoId = $existId;
             }
         }
-        
-        $rolAsignado = 'Alumno';
-        $estado = 1; // activo
-        
-        $stmt = $pdo->prepare("INSERT INTO DSI_salon_usuarios (nombre, email, celular, rol, estado, fecha_registro) VALUES (?, ?, ?, ?, ?, NOW())");
-        if ($stmt->execute([
-            $nombre, 
-            empty($email) ? null : $email, 
-            empty($celular) ? null : $celular, 
-            $rolAsignado, 
-            $estado
-        ])) {
-            $nuevoId = (int)$pdo->lastInsertId();
+
+        $pdo->beginTransaction();
+        try {
+            if ($nuevoId === 0) {
+                $stmt = $pdo->prepare("INSERT INTO DSI_salon_usuarios (nombre, email, celular, rol, estado, fecha_registro) VALUES (?, ?, ?, 'Alumno', 1, NOW())");
+                $stmt->execute([
+                    $nombre,
+                    empty($email) ? null : $email,
+                    empty($celular) ? null : $celular,
+                ]);
+                $nuevoId = (int)$pdo->lastInsertId();
+            }
+
+            $stmtLink = $pdo->prepare("
+                INSERT INTO DSI_usuario_grupos (usuario_id, grupo_id, rol, tipo_integrante, nombre_alumno, fecha_ingreso, estado)
+                VALUES (?, ?, 'Miembro', ?, ?, NOW(), 1)
+            ");
+            $stmtLink->execute([
+                $nuevoId,
+                $grupoId,
+                $tipoIntegrante,
+                empty($nombreAlumno) ? null : $nombreAlumno
+            ]);
+
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Registrar Integrante', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Agregó a $nombre ($tipoIntegrante) al salón", $dispositivoGlobal]);
+
+            $pdo->commit();
             echo json_encode(['ok' => true, 'id' => $nuevoId]);
-        } else {
-            echo json_encode(['ok' => false, 'msj' => 'No se pudo registrar el alumno de forma manual.']);
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            echo json_encode(['ok' => false, 'msj' => 'No se pudo registrar el integrante: ' . $e->getMessage()]);
         }
         break;
 
     case 'obtenerExoneracionesUsuario':
         $usuarioId = (int)($data['usuarioId'] ?? 0);
-        if ($usuarioId === 0) {
-            http_response_code(400);
-            echo json_encode(['ok' => false, 'msj' => 'ID de usuario no provisto.']);
+        if ($usuarioId === 0 || !esMiembroGrupoCualquierEstado($pdo, $usuarioId, $grupoId)) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'Usuario no encontrado en este salón.']);
             exit;
         }
-        
-        $stmt = $pdo->prepare("SELECT actividad_id FROM DSI_salon_exoneraciones WHERE usuario_id = ?");
-        $stmt->execute([$usuarioId]);
+
+        $stmt = $pdo->prepare("SELECT actividad_id FROM DSI_salon_exoneraciones WHERE usuario_id = ? AND grupo_id = ?");
+        $stmt->execute([$usuarioId, $grupoId]);
         $actividades = $stmt->fetchAll(PDO::FETCH_COLUMN);
-        
+
         echo json_encode(['ok' => true, 'actividades' => array_map('intval', $actividades)]);
         break;
 
     case 'guardarExoneracion':
-        // Seguridad: Solo Admins/SuperAdmins pueden exonerar
         if ($adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') {
             http_response_code(403);
             echo json_encode(['ok' => false, 'msj' => 'Acción no autorizada.']);
@@ -560,51 +732,46 @@ switch ($accion) {
             exit;
         }
 
-        // Obtener el nombre del alumno y de la actividad para auditoría
+        if (!esMiembroGrupoCualquierEstado($pdo, $usuarioId, $grupoId) || !registroPerteneceAlGrupo($pdo, 'DSI_salon_actividades', $actividadId, $grupoId)) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'msj' => 'El usuario o la actividad no pertenecen a este salón.']);
+            exit;
+        }
+
         $stmtInfo = $pdo->prepare("
             SELECT 
                 (SELECT nombre FROM DSI_salon_usuarios WHERE id = ?) as alumno_nombre, 
-                (SELECT titulo FROM DSI_salon_actividades WHERE id = ?) as actividad_titulo
+                (SELECT titulo FROM DSI_salon_actividades WHERE id = ? AND grupo_id = ?) as actividad_titulo
         ");
-        $stmtInfo->execute([$usuarioId, $actividadId]);
+        $stmtInfo->execute([$usuarioId, $actividadId, $grupoId]);
         $info = $stmtInfo->fetch();
         $alumnoNombre = $info ? $info['alumno_nombre'] : "ID: $usuarioId";
         $actividadTitulo = $info ? $info['actividad_titulo'] : "Actividad ID: $actividadId";
 
         if ($exonerado) {
-            // Insertar exoneración (IGNORE por si ya existe)
-            $stmt = $pdo->prepare("INSERT IGNORE INTO DSI_salon_exoneraciones (usuario_id, actividad_id) VALUES (?, ?)");
-            $stmt->execute([$usuarioId, $actividadId]);
-            
-            // Auditoría
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Exonerar Alumno', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Exoneró a $alumnoNombre de $actividadTitulo"]);
-        } else {
-            // Eliminar exoneración
-            $stmt = $pdo->prepare("DELETE FROM DSI_salon_exoneraciones WHERE usuario_id = ? AND actividad_id = ?");
-            $stmt->execute([$usuarioId, $actividadId]);
+            $stmt = $pdo->prepare("INSERT IGNORE INTO DSI_salon_exoneraciones (grupo_id, usuario_id, actividad_id) VALUES (?, ?, ?)");
+            $stmt->execute([$grupoId, $usuarioId, $actividadId]);
 
-            // Auditoría
-            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, accion, detalle, dispositivo, fecha) VALUES (?, 'Quitar Exoneracion', ?, '{$dispositivoGlobal}', NOW())");
-            $stmtAud->execute([$adminId, "Quitó exoneración a $alumnoNombre de $actividadTitulo (participa nuevamente)"]);
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Exonerar Alumno', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Exoneró a $alumnoNombre de $actividadTitulo", $dispositivoGlobal]);
+        } else {
+            $stmt = $pdo->prepare("DELETE FROM DSI_salon_exoneraciones WHERE usuario_id = ? AND actividad_id = ? AND grupo_id = ?");
+            $stmt->execute([$usuarioId, $actividadId, $grupoId]);
+
+            $stmtAud = $pdo->prepare("INSERT INTO DSI_salon_auditoria (admin_id, grupo_id, accion, detalle, dispositivo, fecha) VALUES (?, ?, 'Quitar Exoneracion', ?, ?, NOW())");
+            $stmtAud->execute([$adminId, $grupoId, "Quitó exoneración a $alumnoNombre de $actividadTitulo", $dispositivoGlobal]);
         }
 
-        // Sincronizar de forma completa con Google Sheets en segundo plano
-        triggerFullSheetsSync($pdo);
+        triggerFullSheetsSync($pdo, $grupoId);
 
         echo json_encode(['ok' => true]);
         break;
 
     case 'aceptarTerminos':
-        $usuarioId = isset($data['usuarioId']) ? (int)$data['usuarioId'] : $adminId;
+        $usuarioId = ($authUserId > 0) ? $authUserId : (int)($data['usuarioId'] ?? 0);
         if ($usuarioId === 0) {
             http_response_code(400);
             echo json_encode(['ok' => false, 'msj' => 'ID de usuario no identificado.']);
-            exit;
-        }
-        if ($usuarioId !== $adminId && $adminRol !== 'Admin' && $adminRol !== 'SuperAdmin') {
-            http_response_code(403);
-            echo json_encode(['ok' => false, 'msj' => 'Acción no autorizada.']);
             exit;
         }
         $stmt = $pdo->prepare("UPDATE DSI_salon_usuarios SET terminos_aceptados = 1 WHERE id = ?");

@@ -12,6 +12,7 @@ import '../myPagesBack/b_logica_estado_financiero.dart';
 import 'dart:async';
 import 'package:intl/intl.dart';
 import '../myPagesBack/a_logica_inicio_sesion.dart';
+import '../myPagesBack/controlador_grupo.dart';
 import '../myPagesBack/k_servicio_auditoria.dart';
 import '../myPagesBack/g_servicio_excel.dart';
 
@@ -211,6 +212,13 @@ class _ReportesAvanzadosState extends State<ReportesAvanzados> with SingleTicker
         totalUtilidad += (item['utilidad'] as num? ?? 0).toDouble();
       }
 
+      if (!mounted) return;
+      final grupoActualPdf = Provider.of<ControladorGrupo>(context, listen: false).grupoActual;
+      final nombreSalonPdf = (grupoActualPdf?.nombre ?? 'InSOFT Tesorería').toUpperCase();
+      final subtituloSalonPdf = (grupoActualPdf?.institucion != null && grupoActualPdf!.institucion!.trim().isNotEmpty)
+          ? '${grupoActualPdf.institucion} - Auditoría y Finanzas'
+          : 'Auditoría y Control Financiero';
+
       pdf.addPage(
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
@@ -224,8 +232,8 @@ class _ReportesAvanzadosState extends State<ReportesAvanzados> with SingleTicker
                   pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      pw.Text('InSOFT TESORERÍA DSI', style: titleStyle),
-                      pw.Text('Promoción DSI - Auditoría y Finanzas', style: subtitleStyle),
+                      pw.Text(nombreSalonPdf, style: titleStyle),
+                      pw.Text(subtituloSalonPdf, style: subtitleStyle),
                     ],
                   ),
                   pw.Column(
@@ -1150,12 +1158,13 @@ class _AuditoriaAdminState extends State<AuditoriaAdmin> {
   @override
   Widget build(BuildContext context) {
     final auth = Provider.of<ControladorAuth>(context);
+    final grupoCtrl = Provider.of<ControladorGrupo>(context);
     
-    // PROTECCIÓN DE RUTA: Solo SuperAdmin
-    if (auth.usuarioActual?.rol != 'SuperAdmin') {
+    // PROTECCIÓN DE RUTA: Solo SuperAdmin del salón activo
+    if (!grupoCtrl.esSuperAdminActual) {
       return Scaffold(
         appBar: AppBar(title: const Text('Acceso Denegado')),
-        body: const Center(child: Text('No tienes permisos para ver esta sección.')),
+        body: const Center(child: Text('No tienes permisos para ver esta sección en este salón.')),
       );
     }
 
@@ -1171,8 +1180,8 @@ class _AuditoriaAdminState extends State<AuditoriaAdmin> {
         elevation: 2,
         iconTheme: const IconThemeData(color: Colors.white),
         actions: [
-          // BOTÓN VACIAR (Solo SuperAdmin)
-          if (auth.usuarioActual?.rol == 'SuperAdmin')
+          // BOTÓN VACIAR (Solo SuperAdmin del salón activo)
+          if (grupoCtrl.esSuperAdminActual)
             IconButton(
               tooltip: 'Vaciar Historial',
               icon: const Icon(Icons.delete_sweep_rounded, color: ColoresApp.error),

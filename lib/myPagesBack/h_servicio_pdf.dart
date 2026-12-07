@@ -104,8 +104,8 @@ class ServicioPdf {
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
-                    pw.Text('InSOFT TESORERÍA DSI', style: titleStyle),
-                    pw.Text('Promoción DSI - Auditoría y Finanzas', style: subtitleStyle),
+                    pw.Text(api_ext.ApiClient.nombreGrupoActivo.toUpperCase(), style: titleStyle),
+                    pw.Text(api_ext.ApiClient.subtituloGrupoActivo, style: subtitleStyle),
                   ],
                 ),
                 pw.Column(

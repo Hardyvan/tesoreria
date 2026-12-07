@@ -341,28 +341,43 @@ class _TarjetaPremiumState extends State<TarjetaPremium> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    
-    final borderColor = widget.esBordeBrillante
-        ? theme.primaryColor.withValues(alpha: 0.5)
-        : (isDark ? Colors.white12 : Colors.black.withValues(alpha: 0.05));
 
-    final cardColor = widget.usaGradientePrimario
-        ? colorScheme.primary
+    // Estética Fintech 60-30-10: bordes 1px arquitectónicos, cero ruido visual
+    final borderColor = widget.esBordeBrillante
+        ? theme.colorScheme.secondary.withValues(alpha: isDark ? 0.45 : 0.35)
+        : (isDark ? AppTokens.darkBorder : AppTokens.lightBorder);
+
+    final Color? cardColor = widget.usaGradientePrimario
+        ? Colors.transparent
         : (widget.backgroundColor ?? theme.cardTheme.color);
+
+    final Gradient? heroGradient = widget.usaGradientePrimario
+        ? LinearGradient(
+            colors: [
+              theme.primaryColor,
+              Color.alphaBlend(
+                theme.colorScheme.secondary.withValues(alpha: 0.28),
+                theme.primaryColor,
+              ),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          )
+        : null;
 
     final cardContent = Container(
       decoration: BoxDecoration(
+        gradient: heroGradient,
         borderRadius: BorderRadius.circular(DimensionesApp.radioGrande),
         border: Border.all(
-          color: widget.usaGradientePrimario ? Colors.transparent : borderColor,
-          width: widget.esBordeBrillante ? 1.5 : 1,
+          color: widget.usaGradientePrimario ? Colors.white.withValues(alpha: 0.12) : borderColor,
+          width: 1,
         ),
         boxShadow: isDark ? [] : ColoresApp.sombraSuave,
       ),
       child: Material(
-        color: cardColor,
+        color: cardColor ?? Colors.transparent,
         borderRadius: BorderRadius.circular(DimensionesApp.radioGrande),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -493,10 +508,10 @@ class BadgeEstado extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: colorBase.withValues(alpha: 0.12), // Fondo translúcido muy elegante
-        borderRadius: BorderRadius.circular(20), // Más redondeado, estilo píldora
+        color: colorBase.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: colorBase.withValues(alpha: 0.4), // Borde más suave
+          color: colorBase.withValues(alpha: 0.25),
           width: 0.8,
         ),
       ),
@@ -504,10 +519,11 @@ class BadgeEstado extends StatelessWidget {
         texto,
         style: TextStyle(
           color: colorBase,
-          fontWeight: FontWeight.bold,
-          fontSize: 11, // Un poco más pequeño y elegante
+          fontWeight: FontWeight.w700,
+          fontSize: 11,
           fontFamily: 'Inter',
           letterSpacing: 0.2,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );

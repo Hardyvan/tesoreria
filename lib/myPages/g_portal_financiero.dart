@@ -10,6 +10,7 @@ import '../myPagesTema/b_ui_kit.dart';
 import '../myPagesTema/i_servicio_descargas.dart';
 import '../myPagesBack/a_logica_inicio_sesion.dart';
 import '../myPagesBack/b_logica_estado_financiero.dart';
+import '../myPagesBack/controlador_grupo.dart';
 
 class PortalFinanciero extends StatefulWidget {
   const PortalFinanciero({super.key});
@@ -32,7 +33,8 @@ class _PortalFinancieroState extends State<PortalFinanciero> {
   Widget build(BuildContext context) {
     final auth = Provider.of<ControladorAuth>(context);
     final fn = Provider.of<ControladorFinanzas>(context);
-    final esAdmin = auth.usuarioActual?.rol == 'Admin' || auth.usuarioActual?.rol == 'SuperAdmin';
+    final grupoCtrl = Provider.of<ControladorGrupo>(context);
+    final esAdmin = grupoCtrl.esAdminActual;
     final theme = Theme.of(context);
 
     // Calcular datos del grafico
@@ -213,12 +215,18 @@ class _PortalFinancieroState extends State<PortalFinanciero> {
                     onTap: () => Navigator.pushNamed(context, '/gestion_usuarios'),
                   ),
                   _TarjetaOpcionAdmin(
+                    titulo: 'Configurar\nMi Salón',
+                    icono: Icons.tune_rounded,
+                    colorBase: const Color(0xFF0F766E),
+                    onTap: () => Navigator.pushNamed(context, '/configuracion_salon'),
+                  ),
+                  _TarjetaOpcionAdmin(
                     titulo: 'Ajustes de\nAdministrador',
                     icono: Icons.admin_panel_settings_rounded,
                     colorBase: Colors.indigo,
                     onTap: () => Navigator.pushNamed(context, '/ajustes_admin'),
                   ),
-                  if (auth.usuarioActual?.rol == 'SuperAdmin')
+                  if (grupoCtrl.esSuperAdminActual)
                     _TarjetaOpcionAdmin(
                       titulo: 'Auditoría\ndel Sistema',
                       icono: Icons.security,

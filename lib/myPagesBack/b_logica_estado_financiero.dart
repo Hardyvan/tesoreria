@@ -40,7 +40,12 @@ class ControladorFinanzas extends ChangeNotifier {
   Future<void>? _futureResumenEnCurso;
   Future<void>? _futureKardexEnCurso;
 
-  /// Invalida todo el caché de finanzas (llamar cuando cambian actividades/pagos)
+  String? _ultimoError;
+  String? get ultimoError => _ultimoError;
+
+  String _cacheKey(String base) => 'g_${api_ext.ApiClient.grupoActivoId}_$base';
+
+  /// Invalida todo el caché en memoria (llamar cuando cambian actividades/pagos)
   void invalidarCache() {
     _cacheDetallePagos.clear();
     _futureResumenEnCurso = null;
@@ -48,18 +53,54 @@ class ControladorFinanzas extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool _cargando = false;
-
-  ControladorFinanzas() {
-    unawaited(cargarCache());
+  /// Limpia completamente memoria al cambiar de salón o cerrar sesión (evita fuga visual entre salones)
+  void limpiarEstadoCompleto() {
+    _deudaTotal = 0.0;
+    _totalPagado = 0.0;
+    _totalIngresos = 0.0;
+    _totalGastos = 0.0;
+    _saldoCaja = 0.0;
+    _fondoBase = 0.0;
+    _fondoBaseMotivo = '';
+    _kardex = [];
+    _hayMasKardex = true;
+    _kardexPage = 0;
+    _listaDeudores = [];
+    _misPagos = [];
+    _metasActividades = [];
+    _cacheDetallePagos.clear();
+    _futureResumenEnCurso = null;
+    _futureKardexEnCurso = null;
+    _ultimoError = null;
+    notifyListeners();
   }
 
+  /// Reinicia y recarga todos los datos financieros para el salón recién seleccionado
+  Future<void> recargarParaGrupo(int usuarioId) async {
+    limpiarEstadoCompleto();
+    if (api_ext.ApiClient.grupoActivoId <= 0) return;
+    await cargarCache();
+    await Future.wait([
+      obtenerResumenFinanciero(),
+      obtenerMovimientosKardex(reset: true),
+      obtenerReporteDeudores(),
+      obtenerMetasActividades(),
+      cargarFinanzasUsuario(usuarioId),
+      obtenerDetallePagosPorActividad(usuarioId, forceRefresh: true),
+    ]);
+  }
+
+  bool _cargando = false;
+
+  ControladorFinanzas();
+
   Future<void> cargarCache() async {
+    if (api_ext.ApiClient.grupoActivoId <= 0) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       
-      // 1. Cargar Resumen Financiero
-      final cacheResumen = prefs.getString('cache_resumen_financiero');
+      // 1. Cargar Resumen Financiero del salón activo
+      final cacheResumen = prefs.getString(_cacheKey('cache_resumen_financiero'));
       if (cacheResumen != null) {
         final Map<String, dynamic> data = jsonDecode(cacheResumen);
         _totalIngresos = (data['totalIngresos'] as num? ?? 0.0).toDouble();
@@ -69,8 +110,8 @@ class ControladorFinanzas extends ChangeNotifier {
         _saldoCaja = (data['saldoCaja'] as num? ?? 0.0).toDouble();
       }
 
-      // 2. Cargar Kardex
-      final cacheKardex = prefs.getString('cache_kardex');
+      // 2. Cargar Kardex del salón activo
+      final cacheKardex = prefs.getString(_cacheKey('cache_kardex'));
       if (cacheKardex != null) {
         final List<dynamic> datos = jsonDecode(cacheKardex);
         _kardex = datos.map((fila) => {
@@ -83,8 +124,8 @@ class ControladorFinanzas extends ChangeNotifier {
         }).toList();
       }
 
-      // 3. Cargar Deudores
-      final cacheDeudores = prefs.getString('cache_deudores');
+      // 3. Cargar Deudores del salón activo
+      final cacheDeudores = prefs.getString(_cacheKey('cache_deudores'));
       if (cacheDeudores != null) {
         final List<dynamic> results = jsonDecode(cacheDeudores);
         _listaDeudores = results.map((fila) => {
@@ -92,13 +133,15 @@ class ControladorFinanzas extends ChangeNotifier {
           'nombre': fila['nombre'].toString(),
           'foto_url': fila['foto_url'].toString(),
           'celular': fila['celular']?.toString() ?? '',
+          'tipo_integrante': fila['tipo_integrante']?.toString() ?? 'Alumno',
+          'nombre_alumno': fila['nombre_alumno']?.toString() ?? '',
           'deuda': (fila['deuda'] as num? ?? 0.0).toDouble(),
           'estado': fila['estado'].toString()
         }).toList();
       }
 
-      // 4. Cargar metas de actividades
-      final cacheMetas = prefs.getString('cache_metas_actividades');
+      // 4. Cargar metas de actividades del salón activo
+      final cacheMetas = prefs.getString(_cacheKey('cache_metas_actividades'));
       if (cacheMetas != null) {
         final List<dynamic> datos = jsonDecode(cacheMetas);
         _metasActividades = datos.map((fila) => {
@@ -163,7 +206,7 @@ class ControladorFinanzas extends ChangeNotifier {
     // 1. Cargar caché inmediatamente si existe y está vacío
     try {
       final prefs = await SharedPreferences.getInstance();
-      final cacheData = prefs.getString('cache_finanzas_usuario_$usuarioId');
+      final cacheData = prefs.getString(_cacheKey('cache_finanzas_usuario_$usuarioId'));
       if (cacheData != null && _misPagos.isEmpty) {
         final Map<String, dynamic> data = jsonDecode(cacheData);
         _deudaTotal = (data['deudaTotal'] as num? ?? 0.0).toDouble();
@@ -232,7 +275,7 @@ class ControladorFinanzas extends ChangeNotifier {
           // Guardar en cache local por usuario ID
           try {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('cache_finanzas_usuario_$usuarioId', jsonEncode({
+            await prefs.setString(_cacheKey('cache_finanzas_usuario_$usuarioId'), jsonEncode({
               'deudaTotal': nuevaDeuda,
               'totalPagado': nuevoPagado,
               'misPagos': listado.map((fila) => {
@@ -395,7 +438,7 @@ class ControladorFinanzas extends ChangeNotifier {
             ));
           } else {
             unawaited(GerenteNotificaciones.enviarPush(
-                tokenDestino: '/topics/tesoreria', 
+                tokenDestino: GerenteNotificaciones.topicParaSalon(api_ext.ApiClient.grupoActivoId), 
                 titulo: '✅ Nuevo Pago Recibido', 
                 cuerpo: 'Se ha registrado un pago de ${pago.montoPagado.toSoles()} de: ${etiquetaAlumno.toFirstName()}.'
             ));
@@ -470,7 +513,7 @@ class ControladorFinanzas extends ChangeNotifier {
          try {
             double monto = (res['monto'] as num).toDouble();
             await GerenteNotificaciones.enviarPush(
-              tokenDestino: '/topics/tesoreria',
+              tokenDestino: GerenteNotificaciones.topicParaSalon(api_ext.ApiClient.grupoActivoId),
               titulo: '❌ Pago Anulado', 
               cuerpo: 'Un administrador ha anulado un registro de pago tuyo por ${monto.toSoles()}.'
             );
@@ -615,7 +658,7 @@ class ControladorFinanzas extends ChangeNotifier {
         // --- NOTIFICACIÓN GLOBAL ---
         try {
           unawaited(GerenteNotificaciones.enviarPush(
-            tokenDestino: '/topics/tesoreria',
+            tokenDestino: GerenteNotificaciones.topicParaSalon(api_ext.ApiClient.grupoActivoId),
             titulo: '⚠️ Gasto / Salida de Caja', 
             cuerpo: 'Se ha registrado un gasto de ${gasto.monto.toSoles()} por: ${gasto.descripcion} (Registrado por ${adminEjecutor.nombre.toFirstName()})',
           ));
@@ -654,7 +697,7 @@ class ControladorFinanzas extends ChangeNotifier {
       if (res['ok'] == true) {
         try {
           unawaited(GerenteNotificaciones.enviarPush(
-            tokenDestino: '/topics/tesoreria',
+            tokenDestino: GerenteNotificaciones.topicParaSalon(api_ext.ApiClient.grupoActivoId),
             titulo: '🎉 Nuevo Ingreso a Caja', 
             cuerpo: '¡Se ha añadido a la caja ${monto.toSoles()}! ($descripcion) - Registrado por ${adminEjecutor.nombre.toFirstName()}',
           ));
@@ -744,7 +787,7 @@ class ControladorFinanzas extends ChangeNotifier {
 
           try {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('cache_resumen_financiero', jsonEncode({
+            await prefs.setString(_cacheKey('cache_resumen_financiero'), jsonEncode({
               'totalIngresos': nuevoIngresos,
               'totalGastos': nuevoGastos,
               'fondoBase': nuevoFondoBase,
@@ -788,7 +831,7 @@ class ControladorFinanzas extends ChangeNotifier {
         
         try {
           unawaited(GerenteNotificaciones.enviarPush(
-              tokenDestino: '/topics/tesoreria', 
+              tokenDestino: GerenteNotificaciones.topicParaSalon(api_ext.ApiClient.grupoActivoId), 
               titulo: '🏦 Caja Aperturada', 
               cuerpo: 'La caja se ha inicializado con S/ ${monto.toStringAsFixed(2)} por ${admin.nombre.toFirstName()}. Detalle: $motivo'
           ));
@@ -857,7 +900,7 @@ class ControladorFinanzas extends ChangeNotifier {
         if (reset) {
           try {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('cache_kardex', jsonEncode(nuevos.map((fila) => {
+            await prefs.setString(_cacheKey('cache_kardex'), jsonEncode(nuevos.map((fila) => {
               'tipo': fila['tipo'],
               'id_movimiento': fila['id_movimiento'],
               'descripcion': fila['descripcion'],
@@ -900,6 +943,8 @@ class ControladorFinanzas extends ChangeNotifier {
           'nombre': fila['nombre'].toString(),
           'foto_url': fila['foto_url'].toString(),
           'celular': fila['celular']?.toString() ?? '',
+          'tipo_integrante': fila['tipo_integrante']?.toString() ?? 'Alumno',
+          'nombre_alumno': fila['nombre_alumno']?.toString() ?? '',
           'deuda': (fila['deuda'] as num).toDouble(),
           'estado': fila['estado'].toString()
         }).toList();
@@ -907,7 +952,7 @@ class ControladorFinanzas extends ChangeNotifier {
         if (actividadId == null) {
           try {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('cache_deudores', jsonEncode(results));
+            await prefs.setString(_cacheKey('cache_deudores'), jsonEncode(results));
           } catch (_) {}
         }
       }
@@ -919,13 +964,16 @@ class ControladorFinanzas extends ChangeNotifier {
     }
   }
 
-  // --- NUEVA FUNCIÓN: Alumno Offline ---
+  // --- NUEVA FUNCIÓN: Alumno / Padre Offline (Aislado al salón activo con control de cupo) ---
   Future<bool> registrarAlumnoOffline({
     required String nombre,
     String? email,
     String? celular,
+    String tipoIntegrante = 'Alumno',
+    String? nombreAlumno,
   }) async {
     _cargando = true;
+    _ultimoError = null;
     notifyListeners();
     try {
       final api = api_ext.ApiClient();
@@ -933,18 +981,22 @@ class ControladorFinanzas extends ChangeNotifier {
         'nombre': nombre,
         'email': email ?? '',
         'celular': celular ?? '',
+        'tipo_integrante': tipoIntegrante,
+        'nombre_alumno': nombreAlumno ?? '',
       });
       
       if (res['ok'] == true) {
         unawaited(ServicioAuditoria().registrarAccion(
-          accion: 'Alumno Offline Creado',
-          detalle: 'Nombre: $nombre${email != null && email.isNotEmpty ? ', Email: $email' : ''}',
+          accion: 'Integrante Offline Creado',
+          detalle: 'Nombre: $nombre ($tipoIntegrante)${email != null && email.isNotEmpty ? ', Email: $email' : ''}',
         ));
         await obtenerReporteDeudores();
         return true;
       }
+      _ultimoError = res['msj']?.toString() ?? 'No se pudo registrar el integrante.';
       return false;
     } catch (e) {
+      _ultimoError = 'Error de conexión: $e';
       debugPrint('Error registrando alumno offline: $e');
       return false;
     } finally {
@@ -999,7 +1051,7 @@ class ControladorFinanzas extends ChangeNotifier {
           
           try {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('cache_metas_actividades', jsonEncode(results));
+            await prefs.setString(_cacheKey('cache_metas_actividades'), jsonEncode(results));
           } catch (_) {}
         }
       }

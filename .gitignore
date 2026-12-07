@@ -43,7 +43,8 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+# Secretos y credenciales del servidor (NUNCA subir a Git)
 assets/firebase_admin.json
-
- 
- 
+api_tesoreria/firebase_admin.json
+**/firebase_admin.json
+api_tesoreria/.env

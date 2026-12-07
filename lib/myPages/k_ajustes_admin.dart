@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../myPagesBack/a_logica_inicio_sesion.dart';
+import '../myPagesBack/controlador_grupo.dart';
 import '../myPagesBack/k_servicio_auditoria.dart';
 import '../myPagesTema/a_tema.dart';
 import '../myPagesTema/b_ui_kit.dart';
@@ -124,8 +125,8 @@ class _AjustesAdminState extends State<AjustesAdmin> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = Provider.of<ControladorAuth>(context);
-    final esSuperAdmin = auth.usuarioActual?.rol == 'SuperAdmin';
+    final grupoCtrl = Provider.of<ControladorGrupo>(context);
+    final esSuperAdmin = grupoCtrl.esSuperAdminActual;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final theme = Theme.of(context);
     final insoftColors = theme.extension<InsoftColors>()!;

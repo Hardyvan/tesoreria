@@ -4,12 +4,14 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:dsi/myPagesBack/b_logica_estado_financiero.dart';
 import 'package:dsi/myPagesBack/a_logica_inicio_sesion.dart';
+import 'package:dsi/myPagesBack/controlador_grupo.dart';
 import 'package:dsi/myPagesBack/h_servicio_conectividad.dart';
 import 'package:dsi/myPagesTema/b_ui_kit.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../myPagesTema/c_formatos.dart';
+import '../myPages/modal_pagar_qr.dart';
 
 class HistorialPagos extends StatelessWidget {
   const HistorialPagos({super.key});
@@ -55,32 +57,48 @@ class _VistaListadoUsuariosState extends State<_VistaListadoUsuarios> {
           }).toList();
 
     final auth = context.watch<ControladorAuth>();
-    final esAdmin = auth.usuarioActual?.rol == 'Admin' || auth.usuarioActual?.rol == 'SuperAdmin';
+    final grupoCtrl = context.watch<ControladorGrupo>();
+    final esAdmin = grupoCtrl.esAdminActual;
 
     return Column(
       children: [
         if (!esAdmin && auth.usuarioActual != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12).copyWith(bottom: 0),
-            child: BotonGradiente(
-              text: 'VER MIS PAGOS 💳',
-              icon: Icons.person,
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => Scaffold(
-                      appBar: AppBar(
-                        title: const Text('Mis Pagos', style: TextStyle(fontSize: 16)),
-                      ),
-                      body: VistaDetalleHistorialUsuario(
-                        usuarioId: auth.usuarioActual!.id,
-                        esVistaPersonal: true,
-                      ),
-                    ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: BotonGradiente(
+                    text: 'MIS PAGOS',
+                    icon: Icons.receipt_long_rounded,
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => Scaffold(
+                            appBar: AppBar(
+                              title: const Text('Mis Pagos', style: TextStyle(fontSize: 16)),
+                            ),
+                            body: VistaDetalleHistorialUsuario(
+                              usuarioId: auth.usuarioActual!.id,
+                              esVistaPersonal: true,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: BotonGradiente(
+                    text: 'PAGAR QR',
+                    icon: Icons.qr_code_2_rounded,
+                    useSecondaryColor: true,
+                    onPressed: () => ModalPagarQr.mostrar(context),
+                  ),
+                ),
+              ],
             ),
           ),
         Padding(
@@ -455,8 +473,21 @@ class VistaDetalleHistorialUsuarioState extends State<VistaDetalleHistorialUsuar
   }
 
   Future<void> _abrirWhatsApp() async {
-    const String numero = '51990292918'; 
-    final mensaje = widget.esVistaPersonal ? 'Hola, tengo una consulta sobre mis pagos.' : 'Hola, te escribo como administrador del aula respecto a tus pagos.';
+    final grupoCtrl = Provider.of<ControladorGrupo>(context, listen: false);
+    final rawNum = (grupoCtrl.grupoActual?.whatsappContacto ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+    if (rawNum.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('El tesorero de este salón aún no configuró su WhatsApp.')),
+        );
+      }
+      return;
+    }
+    final numero = rawNum.length == 9 ? '51$rawNum' : rawNum;
+    final nombreSalon = grupoCtrl.grupoActual?.nombre ?? 'nuestro salón';
+    final mensaje = widget.esVistaPersonal
+        ? 'Hola, tengo una consulta sobre mis pagos en "$nombreSalon".'
+        : 'Hola, te escribo desde la tesorería de "$nombreSalon" respecto a tus pagos.';
     final uri = Uri.parse('https://wa.me/$numero?text=${Uri.encodeComponent(mensaje)}');
 
     try {
